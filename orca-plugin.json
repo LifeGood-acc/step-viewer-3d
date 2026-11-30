@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "step-viewer-3d",
   "name": "STEP Viewer 3D",
-  "version": "0.35.0",
+  "version": "0.35.1",
   "description": "View STEP CAD files (.step, .stp) in Orca: assemblies and parts as a part tree with color and visibility, surface or mesh view, mesh quality, size and unit from the file. The OpenCascade converter runs in a background worker, fully offline, with no permissions. Export a copy as GLB, STL, OBJ, PLY, 3MF, PNG or a turntable video, compress a model under a size, and transform, decimate or check it as a copy.",
   "license": "MIT AND LGPL-2.1-only",
   "icon": "assets/icon.png",
@@ -14,8 +14,8 @@
   "screenshots": [
     {
       "path": "docs/images/parts-light.png",
-      "alt": "The part tree of the assembly on the left; on the right the cards of the selected part: information, dimensions, volume and the optional weight estimate",
-      "caption": "Parts: select, see the numbers",
+      "alt": "The base plate is selected in the part tree, with its dimensions, volume, and optional weight estimate on the right.",
+      "caption": "Select a STEP component and inspect its dimensions and volume.",
       "theme": "light"
     },
     {
@@ -38,14 +38,14 @@
     },
     {
       "path": "docs/images/export.png",
-      "alt": "The export dialog with 3D file chosen and Save as",
-      "caption": "Export: image, film or 3D file",
+      "alt": "The Export dialog shows a prepared GLB copy, its size, the Only visible parts option and the Save as button.",
+      "caption": "Prepare a GLB copy of the visible parts and save it from Orca.",
       "theme": "light"
     },
     {
-      "path": "docs/images/german.png",
-      "alt": "The viewer with the interface in German (Dateien, Bauteilbaum, Modell)",
-      "caption": "English and German",
+      "path": "docs/images/part-colors.png",
+      "alt": "The four parts of a STEP assembly have distinct colors that match their swatches in the part tree.",
+      "caption": "Color by part to match each component to its row in the tree.",
       "theme": "light"
     }
   ],

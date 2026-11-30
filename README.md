@@ -6,6 +6,8 @@ offline, with no permissions**.
 
 ![A small assembly: the part tree on the left, the cards of the selected part on the right](docs/images/parts-light.png)
 
+![Four color-coded assembly components with matching swatches in the part tree](docs/images/part-colors.png)
+
 STEP files hold exact surfaces (B-rep), not triangles. This plugin turns them into triangles with
 [occt-import-js](https://github.com/kovacsv/occt-import-js), a WebAssembly build of OpenCascade, and draws them with
 three.js. For STL, 3MF, GLB, PLY and OBJ files use the companion plugin **3D Model Viewer**.
@@ -23,6 +25,8 @@ three.js. For STL, 3MF, GLB, PLY and OBJ files use the companion plugin **3D Mod
   distance between two surface points (`M`), **shading** (original, solid gray, normals), **opacity**, a **filter** box for long part
   lists, and **Save image…** (in the Studio menu; PNG through Orca's save dialog) and **Export…** (a copy as GLB, STL, OBJ, PLY or 3MF, see below).
 ![In a narrow tab the toolbar keeps its symbols and the sidebar is a sheet under the view](docs/images/narrow.png)
+
+- [See the Appearance controls for colors, the floor grid, and axes](docs/images/look-menu.png).
 
 - **Layout**: a toolbar on top with a symbol in front of every word (*View*, *Surface | Mesh* with *Appearance*, *Measure*, *Section*, *Studio*, *Export…* and *More*; from 1300 px also *Open*, *Diagonal*, *Front*; the words give way to the symbols when the window is narrow) and a status bar at the bottom with the sidebar button and the numbers of the view (triangles, parts, grid step, zoom), an orientation cube and a scale bar in the view; from 1200 px the sidebar is two columns of cards around the view (*Files* and the *Part tree* on the left; *Section* while a plane is on, *Measurements*, the part cards *Part information*, *Dimensions*, *Volume*, *Estimate the weight* (on request, only where the file states its unit), *Model* and a folded *Edit* on the right); below 1200 px it is one column with the tabs *Parts*, *Section*, *Info* and *Edit* (and *Measurements n* from the first measurement on; a file starts on *Parts* or *Info*, never on an empty tab). Drag the panel's edge to resize it (arrow keys too, double-click resets), fold sections one by one, close it with the button or `P`; all of it is remembered. In a narrow tab or the sidebar (under 520 px) the panel is a sheet under the view and what does not fit on the toolbar even as a symbol (*Studio*, *Export…*, *Section*) is in the **More** menu, which has three groups: files · shortcuts · reset.
 - **Mesh quality**: *Coarse*, *Normal* or *Fine*. Changing it reads the file again.
