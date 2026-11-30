@@ -101,6 +101,10 @@ The compressor, the mesh tools and the measuring are the same code as in the com
 
 ## Looking closer (0.7.0)
 
+![A four-part CAD assembly cut along X, with its STEP part tree, dimensions and section controls visible](docs/images/section-inspection.png)
+
+Open **Section**, choose **X**, **Y** or **Z**, and move **Position** to inspect the model at different depths. **Flip side** shows the opposite half.
+
 - **Shading**: original, solid gray, normals, **X-ray**, **matcap**, **flat** and **vertex colors** (per-face colors of the STEP file).
 - **Measure** has four ways (the *Measure* button or `M`): distance, **angle** (three points), **circle diameter** (three points on the rim of a hole) and **edge length**: a CAD edge (where two faces of the part meet), a straight edge measured end to end; a curved edge gives the piece between two mesh points, a chord. Results are in the model's unit.
 - **Measure+** (0.22.0): measurements stay. Each has a label on its line (value, name), the *Measurements* tab (it appears with the first one) lists them (rename, colour, hide, delete, change a point by dragging its marker or *Set again*), **Chain** measures several points in a row (pieces, sum, area when closed), two ticked measurements are compared (difference, ratio), *Copy as text* / *Copy as CSV*, the labels are drawn into saved pictures, and *Close file* names them. Tests: `shared-measure-store.test.mjs` (known cube, 3-4-5 triangle, 3 × 4 rectangle) and `dev/e2e-measure.mjs`.

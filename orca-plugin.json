@@ -19,10 +19,10 @@
       "theme": "light"
     },
     {
-      "path": "docs/images/look-menu.png",
-      "alt": "The Appearance menu: four ways to color the surface (Original, Gray, Color per part, X-ray), Show edges, floor grid, axes and Advanced",
-      "caption": "Appearance: colors, edges, helpers",
-      "theme": "light"
+      "path": "docs/images/section-inspection.png",
+      "alt": "A four-part CAD assembly cut along X, with its STEP part tree, dimensions and section controls visible",
+      "caption": "Inspect a cross-section of a STEP assembly",
+      "theme": "dark"
     },
     {
       "path": "docs/images/info-dark.png",
