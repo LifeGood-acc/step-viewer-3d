@@ -1,5 +1,16 @@
 /* Layout and widgets are in shared/shell.css (identical in both plugins). Plugin-specific rules go here. */
-:root { --plugin: #c2410c; } /* the colour of this plugin in the icon family: only the mark in the empty view uses it */
+:root {
+  --plugin: #c2410c;
+  --on: var(--plugin);
+  --on-text-light: #92330c;
+  --on-text-dark: #ffba8d;
+  --on-soft-light: rgba(194, 65, 12, .11);
+  --on-soft-dark: rgba(245, 138, 72, .16);
+  --accent: color-mix(in srgb, var(--plugin) 8%, var(--card));
+}
+
+/* Scope the keyboard ring to the viewer, including the canvas and part tree. */
+body { --orca-ring: var(--on-text); }
 .busy > div { min-width: min(280px, 100%); }
 .busy[hidden] { display: none !important; }
 .progress { height: 4px; margin: 10px 0 6px; border-radius: 2px; background: var(--border); overflow: hidden; position: relative; }

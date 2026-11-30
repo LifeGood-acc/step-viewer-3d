@@ -215,7 +215,7 @@ let multiSelect = false // "Select several": every click adds a part (no key nee
 let selectedRow = -1 // the list row chosen last (the main one), -1: none
 const selRows = new Set() // every selected row (a node of the tree stands for all the meshes below it)
 let partCard = null
-const selFrame = createSelectionBox(helpers)
+const selFrame = createSelectionBox(helpers, getComputedStyle(document.documentElement).getPropertyValue('--plugin').trim())
 let firstFrame = true
 let lastStats = null
 const shading = createShading()
@@ -1011,7 +1011,7 @@ function selectionBox3() {
 function syncSelection(scroll) {
   for (const r of [...selRows]) if (!rows[r]) selRows.delete(r)
   if (selectedRow >= 0 && !selRows.has(selectedRow)) selectedRow = selRows.size ? [...selRows][selRows.size - 1] : -1
-  selFrame.set(selRows.size ? selectionBox3() : null) // a dashed blue box around everything selected
+  selFrame.set(selRows.size ? selectionBox3() : null) // a dashed box in the viewer accent around everything selected
   tree.updateSelection()
   if (scroll && selectedRow >= 0) tree.reveal(selectedRow) // a row inside a folded group is shown by unfolding the groups above it
   if (partCard) partCard.update()
