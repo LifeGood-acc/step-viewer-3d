@@ -1,5 +1,7 @@
 # STEP Viewer 3D for Orca
 
+<img src="assets/icon.png" width="96" height="96" alt="STEP Viewer 3D logo, a white block with a round bore on an orange tile">
+
 Open a STEP CAD file (`.step`, `.stp`) in Orca's editor tab and look at it: assemblies and parts as a list with color and
 visibility, surface or mesh, mesh quality, and size and unit read from the file. The CAD kernel runs **in a background worker,
 offline, with no permissions**.
