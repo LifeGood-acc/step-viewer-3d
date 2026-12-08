@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Parts list as CSV**: *Save parts list (CSV)* in the Details card saves assembly path, part name and quantity (UTF-8 with byte order mark, CRLF, semicolon in the German interface, comma in English). Equal parts are counted by part name, face, triangle and vertex counts, motion-invariant surface area and edge sums, and the assembly path; never by the display name alone. Text fields that a spreadsheet could read as a formula get a leading apostrophe. Tests are in `test/lib.test.mjs` and `dev/e2e-bom.mjs`. No new permission, library or network access; the existing views and imports are unchanged.
+- Liste der Teile als CSV (Deutsch): *Stückliste speichern (CSV)* speichert Baugruppenpfad, Teilname und Anzahl; Trennzeichen Semikolon in der deutschen Oberfläche, Komma in der englischen; Texte, die eine Tabellenkalkulation als Formel lesen würde, bekommen ein vorangestelltes Apostroph.
+
 ## 0.35.1
 
 - Keep the file chooser reachable in short windows and carry the plugin accent through focus and selection.

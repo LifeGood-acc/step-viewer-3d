@@ -7,7 +7,7 @@ import { KEYMAP, VIEW_NAMES } from '../editor/shared/keymap.js'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { summarizeParts, fitDistance, STRINGS, makeT, makeFormat, niceStep, partHue, pickLocale, detectStepUnit, planUnit, buildRows, converterParams, QUALITY, memoryEstimateGB, WARN_BYTES, looksLikeStep, isStartText, extOf, pickFile, SUPPORTED_EXT, HARD_MAX_BYTES, stateLine, presetDirection, PRESETS, clipPlane, fileAxisToView, measureInfo } from '../editor/lib.js'
+import { summarizeParts, fitDistance, STRINGS, makeT, makeFormat, niceStep, partHue, pickLocale, detectStepUnit, planUnit, buildRows, converterParams, QUALITY, memoryEstimateGB, WARN_BYTES, looksLikeStep, isStartText, extOf, pickFile, SUPPORTED_EXT, HARD_MAX_BYTES, stateLine, presetDirection, PRESETS, clipPlane, fileAxisToView, measureInfo, meshSignature, buildBom, csvField, csvSeparator, bomCsv, csvBytes, bomFileName } from '../editor/lib.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -313,4 +313,144 @@ test('the shared files are the same as plugins/_shared, the source (sync-shared.
 test('the x-ray material keeps its back faces whatever the "Back faces" switch says (viewer honours keepSide)', () => {
   assert.match(readFileSync(join(editor, 'shared/shading.js'), 'utf8'), /xray\.userData\.keepSide = true/)
   assert.match(readFileSync(join(editor, 'viewer.js'), 'utf8'), /m\.userData\.keepSide \? m\.side : state\.back/)
+})
+
+// ---------- parts list (CSV) ----------
+// A part as the converter gives it: a triangle fan of `n` triangles, moved by (dx, dy, dz) and turned by `turn` quarter turns around Z; `scale` stretches it.
+function fan(n, { dx = 0, dy = 0, dz = 0, turn = 0, scale = 1 } = {}) {
+  const pts = [[0, 0, 0]]
+  for (let k = 0; k <= n; k++) pts.push([Math.cos(k) * scale, Math.sin(k) * scale, 0.1 * k * scale])
+  const position = new Float32Array(pts.length * 3)
+  pts.forEach(([x, y, z], i) => {
+    let X = x
+    let Y = y
+    for (let q = 0; q < turn; q++) [X, Y] = [-Y, X]
+    position.set([X + dx, Y + dy, z + dz], i * 3)
+  })
+  const index = new Uint32Array(n * 3)
+  for (let k = 0; k < n; k++) index.set([0, k + 1, k + 2], k * 3)
+  return { position, index }
+}
+const mesh = (name, faces, g) => ({ name, faces, sig: meshSignature(g.position, g.index) })
+const leaf = (depth, name, i) => ({ depth, name, meshes: [i], group: false })
+const group = (depth, name, all) => ({ depth, name, meshes: all, group: true })
+
+test('mesh signature does not change when a part is moved, turned or mirrored, but does when the part differs', () => {
+  const base = fan(6)
+  const s0 = meshSignature(base.position, base.index)
+  const moved = fan(6, { dx: 40, dy: -3, dz: 7, turn: 1 })
+  const s1 = meshSignature(moved.position, moved.index)
+  assert.equal(s1.tris, s0.tris)
+  assert.equal(s1.verts, s0.verts)
+  assert.ok(Math.abs(s1.area - s0.area) <= 1e-4 * s0.area)
+  assert.ok(Math.abs(s1.edge2 - s0.edge2) <= 1e-4 * s0.edge2)
+  const bigger = fan(6, { scale: 1.5 })
+  assert.ok(meshSignature(bigger.position, bigger.index).area > s0.area * 2)
+})
+
+test('parts list: equal parts are counted together, different parts stay apart, by identity and not by name', () => {
+  // three placed bolts (same geometry, one of them turned), two nuts, and a second part that is also called "Bolt" but is another shape
+  const meshes = [
+    mesh('Bolt', 4, fan(6)),
+    mesh('Bolt', 4, fan(6, { dx: 20, turn: 1 })),
+    mesh('Bolt', 4, fan(6, { dx: 40, dz: 5 })),
+    mesh('Nut', 3, fan(5)),
+    mesh('Nut', 3, fan(5, { dy: 9 })),
+    mesh('Bolt', 4, fan(9)) // same name and face count, other triangles: another part
+  ]
+  const rows = [group(0, 'Top', [0, 1, 2, 3, 4, 5]), leaf(1, 'Bolt:1', 0), leaf(1, 'Bolt:2', 1), leaf(1, 'Bolt:3', 2), leaf(1, 'Nut', 3), leaf(1, 'Nut', 4), leaf(1, 'Bolt', 5)]
+  assert.deepEqual(buildBom(rows, meshes), [
+    { path: 'Top', name: 'Bolt', count: 3 },
+    { path: 'Top', name: 'Nut', count: 2 },
+    { path: 'Top', name: 'Bolt', count: 1 }
+  ])
+  // the same name and the same numbers but a different geometry sum: kept apart
+  const near = [mesh('P', 1, fan(6)), mesh('P', 1, fan(6, { scale: 2 }))]
+  assert.equal(buildBom([leaf(0, 'P', 0), leaf(0, 'P', 1)], near).length, 2)
+  // the display name does not decide: equal geometry under two instance names is one part
+  const same = [mesh('', 1, fan(6)), mesh('', 1, fan(6, { dx: 3 }))]
+  assert.deepEqual(buildBom([leaf(0, 'A:1', 0), leaf(0, 'A:2', 1)], same), [{ path: '', name: 'A:1', count: 2 }])
+})
+
+test('parts list: the assembly path is part of the identity and shows nested assemblies', () => {
+  const g = fan(6)
+  const meshes = [mesh('Screw', 2, g), mesh('Screw', 2, fan(6, { dx: 5 })), mesh('Screw', 2, fan(6, { dx: 9 })), mesh('Plate', 1, fan(4))]
+  const rows = [group(0, 'Machine', [0, 1, 2, 3]), group(1, 'Left', [0, 1]), leaf(2, 'Screw', 0), leaf(2, 'Screw', 1), group(1, 'Right', [2]), leaf(2, 'Screw', 2), leaf(1, 'Plate', 3), leaf(0, 'Loose', 2)]
+  assert.deepEqual(buildBom(rows, meshes), [
+    { path: 'Machine / Left', name: 'Screw', count: 2 },
+    { path: 'Machine / Right', name: 'Screw', count: 1 },
+    { path: 'Machine', name: 'Plate', count: 1 },
+    { path: '', name: 'Screw', count: 1 }
+  ])
+  assert.deepEqual(buildBom([], []), [])
+})
+
+test('parts list: it works on the rows of a real tree', () => {
+  const root = { name: 'Top', meshes: [], children: [{ name: 'Sub', meshes: [0, 1], children: [] }] }
+  const rows = buildRows(root, ['Pin', 'Pin'], (n) => 'Part ' + n)
+  const meshes = [mesh('Pin', 1, fan(6)), mesh('Pin', 1, fan(6, { dy: 8 }))]
+  assert.deepEqual(buildBom(rows, meshes), [{ path: 'Top / Sub', name: 'Pin', count: 2 }])
+})
+
+test('CSV field: separators, quotes, line breaks and umlauts', () => {
+  assert.equal(csvField('plain'), 'plain')
+  assert.equal(csvField('Größe ä ö ü ß'), 'Größe ä ö ü ß')
+  assert.equal(csvField('a,b'), '"a,b"')
+  assert.equal(csvField('a;b', ';'), '"a;b"')
+  assert.equal(csvField('a;b', ','), '"a;b"') // quoted for either separator
+  assert.equal(csvField('a\tb', '\t'), '"a\tb"')
+  assert.equal(csvField('say "hi"'), '"say ""hi"""')
+  assert.equal(csvField('line1\nline2'), '"line1\nline2"')
+  assert.equal(csvField('line1\r\nline2'), '"line1\r\nline2"')
+  assert.equal(csvField(null), '')
+  assert.equal(csvField(12), '12')
+})
+
+test('CSV field: text a spreadsheet would run as a formula is neutralized', () => {
+  for (const bad of ['=1+1', '+SUM(A1)', '-2+3', '@SUM(A1)', '  =cmd', '\t=1', '\r=1', '\n=1', '=HYPERLINK("http://x","y")']) {
+    const out = csvField(bad)
+    const inner = out.startsWith('"') ? out.slice(1, -1).replace(/""/g, '"') : out
+    assert.equal(inner, `'${bad}`, JSON.stringify(bad))
+  }
+  assert.equal(csvField("=a,b"), `"'=a,b"`) // neutralized first, then quoted
+  for (const ok of ['Bolt =1', 'M5-20', 'a@b', '5+5', "'text"]) assert.equal(csvField(ok), ok) // only the first character counts
+})
+
+test('CSV text: header, CRLF, configured separator, and hostile names in the path and the name', () => {
+  const lines = [
+    { path: 'Top / Größe, "A"', name: 'Bolt;1', count: 3 },
+    { path: '', name: '=2+2', count: 1 },
+    { path: 'Zeile\nzwei', name: '@x', count: 12 }
+  ]
+  const header = ['Assembly path', 'Part name', 'Quantity']
+  assert.equal(bomCsv(lines, header, ','), 'Assembly path,Part name,Quantity\r\n"Top / Größe, ""A""","Bolt;1",3\r\n,\'=2+2,1\r\n"Zeile\nzwei",\'@x,12\r\n')
+  assert.equal(bomCsv(lines, header, ';'), 'Assembly path;Part name;Quantity\r\n"Top / Größe, ""A""";"Bolt;1";3\r\n;\'=2+2;1\r\n"Zeile\nzwei";\'@x;12\r\n')
+  const tab = bomCsv([{ path: 'a b', name: 'c', count: 1 }], header, '\t')
+  assert.equal(tab, 'Assembly path\tPart name\tQuantity\r\na b\tc\t1\r\n')
+  assert.equal(bomCsv([{ path: 'x', name: 'y', count: 1 }], ['p', 'n', 'c'], '|'), 'p,n,c\r\nx,y,1\r\n') // an unknown separator falls back to the comma
+  assert.equal(bomCsv([], header, ','), 'Assembly path,Part name,Quantity\r\n')
+})
+
+test('CSV separator by language, bytes with a byte order mark, file name', () => {
+  assert.equal(csvSeparator('de'), ';')
+  assert.equal(csvSeparator('en'), ',')
+  const bytes = csvBytes('Größe\r\n')
+  assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf])
+  assert.equal(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes), '\uFEFFGröße\r\n')
+  assert.deepEqual([...bytes.subarray(3, 8)], [0x47, 0x72, 0xc3, 0xb6, 0xc3]) // G, r, the two bytes of ö, the first byte of ß
+  assert.equal(bomFileName('/a/b/Gearbox v2.step'), 'Gearbox v2-parts-list.csv')
+  assert.equal(bomFileName('=evil|name.stp'), '_evil_name-parts-list.csv')
+  assert.equal(bomFileName(''), 'parts-list.csv')
+  assert.equal(bomFileName(null), 'parts-list.csv')
+})
+
+test('the parts list button and its texts exist in both pages and both languages', () => {
+  for (const f of ['index.html', 'panel.html']) {
+    const html = readFileSync(join(editor, f), 'utf8')
+    assert.ok(html.includes('id="b-bom-csv"') && html.includes('data-i18n="bom_csv"') && html.includes('data-i18n-title="bom_csv_tip"'), f)
+  }
+  const js = readFileSync(join(editor, 'viewer.js'), 'utf8')
+  assert.ok(js.includes("$('b-bom-csv').onclick") && js.includes('buildBom(rows, bomMeshes)'))
+  for (const k of ['bom_csv', 'bom_csv_tip', 'bom_col_path', 'bom_col_name', 'bom_col_count', 'bom_saved', 'bom_failed']) assert.ok(STRINGS.en[k] && STRINGS.de[k], k)
+  assert.equal(makeT('de')('bom_saved', { n: 4 }), 'Stückliste gespeichert (4 Zeilen).')
 })

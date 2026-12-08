@@ -110,6 +110,13 @@ export const STRINGS = {
     save_image: 'Save image',
     tip_save_image: 'Save the current view as a PNG file',
     save_failed: 'The image could not be saved here.',
+    bom_csv: 'Save parts list (CSV)',
+    bom_csv_tip: 'Save the parts as CSV: path, name, quantity',
+    bom_col_path: 'Assembly path',
+    bom_col_name: 'Part name',
+    bom_col_count: 'Quantity',
+    bom_saved: 'Parts list saved ({n} lines).',
+    bom_failed: 'The parts list could not be saved here.',
     section_title: 'Section',
     sec_off: 'Off',
     sec_axis: 'Cut along',
@@ -271,6 +278,13 @@ export const STRINGS = {
     save_image: 'Bild speichern',
     tip_save_image: 'Die aktuelle Ansicht als PNG-Datei speichern',
     save_failed: 'Das Bild konnte hier nicht gespeichert werden.',
+    bom_csv: 'Stückliste speichern (CSV)',
+    bom_csv_tip: 'Teile als CSV: Pfad, Name, Anzahl',
+    bom_col_path: 'Baugruppenpfad',
+    bom_col_name: 'Teilname',
+    bom_col_count: 'Anzahl',
+    bom_saved: 'Stückliste gespeichert ({n} Zeilen).',
+    bom_failed: 'Die Stückliste konnte hier nicht gespeichert werden.',
     section_title: 'Schnitt',
     sec_off: 'Aus',
     sec_axis: 'Schnitt entlang',
@@ -509,6 +523,113 @@ export function buildRows(root, meshNames, partName) {
   const seen = new Set(rows.flatMap((r) => r.meshes))
   for (let i = 0; i < meshCount; i++) if (!seen.has(i)) rows.push({ depth: 0, ...lab(meshNames[i]), meshes: [i], group: false })
   return rows
+}
+
+// ---------- parts list (CSV) ----------
+// The converter (occt-import-js) gives no STEP product id and no instance id: every placed part is its own mesh, already moved to its
+// place. So "the same part" is decided from what is stable across placements: the part's own name, the number of B-rep faces,
+// triangles and vertices, and two sums that do not change when a part is moved, turned or mirrored (the surface area and the sum of the
+// squared edge lengths). The display name alone never decides. The assembly path is part of the key: the same part in two assemblies
+// is two lines.
+export const BOM_PATH_SEP = ' / '
+const BOM_TOLERANCE = 1e-4 // relative; float32 positions of a turned part differ in the 6th digit
+
+/** Placement-independent numbers of one mesh: { tris, verts, area, edge2 }. Plain loops over the converter's arrays. */
+export function meshSignature(position, index) {
+  const tris = Math.floor(index.length / 3)
+  let area = 0
+  let edge2 = 0
+  for (let k = 0; k < tris; k++) {
+    const a = index[3 * k] * 3
+    const b = index[3 * k + 1] * 3
+    const c = index[3 * k + 2] * 3
+    const ux = position[b] - position[a]
+    const uy = position[b + 1] - position[a + 1]
+    const uz = position[b + 2] - position[a + 2]
+    const vx = position[c] - position[a]
+    const vy = position[c + 1] - position[a + 1]
+    const vz = position[c + 2] - position[a + 2]
+    const cx = uy * vz - uz * vy
+    const cy = uz * vx - ux * vz
+    const cz = ux * vy - uy * vx
+    area += 0.5 * Math.hypot(cx, cy, cz)
+    const wx = vx - ux
+    const wy = vy - uy
+    const wz = vz - uz
+    edge2 += ux * ux + uy * uy + uz * uz + vx * vx + vy * vy + vz * vz + wx * wx + wy * wy + wz * wz
+  }
+  return { tris, verts: Math.floor(position.length / 3), area, edge2 }
+}
+
+const near = (a, b) => Math.abs(a - b) <= BOM_TOLERANCE * Math.max(Math.abs(a), Math.abs(b), 1e-12)
+
+/** The parts list from the list rows (buildRows) and one description per mesh: [{ name (the mesh's own name), faces, sig (meshSignature) }].
+ *  Returns [{ path, name, count }] in the order of the tree. A group row is an assembly (it adds to the path), every other row is one placed part. */
+export function buildBom(rows, meshes) {
+  const lines = []
+  const buckets = new Map() // discrete key -> lines with that key (compared by the two sums)
+  let path = [] // names of the open assemblies, by depth
+  for (const r of rows) {
+    path = path.slice(0, r.depth)
+    if (r.group) {
+      path.push(r.name)
+      continue
+    }
+    const m = meshes[r.meshes[0]] || { name: '', faces: 0, sig: { tris: 0, verts: 0, area: 0, edge2: 0 } }
+    const sig = m.sig
+    const pathText = path.join(BOM_PATH_SEP)
+    const key = JSON.stringify([pathText, String(m.name || ''), m.faces, sig.tris, sig.verts])
+    let list = buckets.get(key)
+    if (!list) buckets.set(key, (list = []))
+    const hit = list.find((l) => near(l.area, sig.area) && near(l.edge2, sig.edge2))
+    if (hit) {
+      hit.count++
+      continue
+    }
+    const line = { path: pathText, name: String(m.name || '').trim() || r.name, count: 1, area: sig.area, edge2: sig.edge2 }
+    list.push(line)
+    lines.push(line)
+  }
+  return lines.map(({ path: p, name, count }) => ({ path: p, name, count }))
+}
+
+/** One CSV field. Text that a spreadsheet would read as a formula (it begins, after blanks, with = + - @, or begins with a tab or a line break)
+ *  gets a leading apostrophe, so it stays text. Then the usual CSV rules: a field with the separator, a comma, a semicolon, a tab, a quote or a
+ *  line break is put in quotes, and a quote inside is doubled. */
+export function csvField(value, sep = ',') {
+  let s = String(value ?? '')
+  if (/^[\t\r\n]/.test(s) || /^[\s ]*[=+\-@]/.test(s)) s = `'${s}`
+  return /["\r\n,;\t]/.test(s) || s.includes(sep) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+/** The separator for a language: a semicolon where the decimal mark is a comma (German Excel opens it right), else a comma. Only , ; and a tab are allowed. */
+export const csvSeparator = (locale) => (locale === 'de' ? ';' : ',')
+const CSV_SEPARATORS = [',', ';', '\t']
+
+/** The CSV text (RFC 4180 style: CRLF line ends, a header line, the last line ends too). header: [path, name, count] column titles. */
+export function bomCsv(lines, header, sep = ',') {
+  const d = CSV_SEPARATORS.includes(sep) ? sep : ','
+  const row = (cells) => cells.map((c) => csvField(c, d)).join(d) + '\r\n'
+  return row(header) + lines.map((l) => row([l.path, l.name, String(l.count)])).join('')
+}
+
+/** The bytes to save: UTF-8 with a byte order mark, so that Excel reads umlauts right. */
+export function csvBytes(text) {
+  const body = new TextEncoder().encode(text)
+  const out = new Uint8Array(3 + body.length)
+  out.set([0xef, 0xbb, 0xbf], 0)
+  out.set(body, 3)
+  return out
+}
+
+/** "<file name without folder and extension>-parts-list.csv" (no odd characters), or "parts-list.csv". */
+export function bomFileName(sourceName) {
+  const stem = String(sourceName || '')
+    .replace(/^.*[\\/]/, '')
+    .replace(/\.[^.]*$/, '')
+    .replace(/[^\p{L}\p{N} _.()-]+/gu, '_')
+    .trim()
+  return stem ? `${stem}-parts-list.csv` : 'parts-list.csv'
 }
 
 // ---------- views ----------

@@ -150,6 +150,27 @@ The *Studio* menu (key `L` switches it on and off) turns the view into a small p
 
 Shortcuts are ignored while you type in the part filter. The section plane and the measurement use the file's own axes.
 
+## Parts list (CSV)
+
+**Save parts list (CSV)** (*Details* card, Info tab below 1200 px) writes the parts as a CSV file through Orca's Save dialog: the columns are
+**assembly path**, **part name** and **quantity**. The path is the names of the assemblies above a part, joined with ` / ` (empty
+for a part at the top). Nothing is written without your click, the STEP file is never changed, and there are no new permissions.
+
+- **What counts as the same part.** The converter gives no STEP product or instance id; every placed part arrives as its own mesh, already
+  moved to its place. So equal parts are recognized by the part's own name, the number of B-rep faces, triangles and vertices, and the
+  surface area and the sum of squared edge lengths of the mesh (they do not change when a part is moved, turned or mirrored, within a
+  tolerance of 0.01 %), **and** the assembly path. The display name alone never decides: two different parts with one name stay two lines,
+  and one part placed in two different assemblies is two lines. Instances of one sub-assembly whose names differ (`Sub:1`, `Sub:2`) have
+  different paths and are listed separately.
+- **File format.** UTF-8 with a byte order mark (so Excel reads umlauts right), a header line in the interface language, lines end
+  with CRLF (RFC 4180). The separator is a **semicolon in the German interface** (German Excel opens it by double-click) and a
+  **comma in English**; the code accepts comma, semicolon and tab (`bomCsv` in `editor/lib.js`), there is no menu for it. A field with
+  the separator, a comma, a semicolon, a tab, a quote or a line break is put in quotes, and a quote inside is doubled.
+- **Formula safety.** Every text field (path and name) that begins, after blanks, with `=`, `+`, `-` or `@`, or with a tab or a line
+  break, gets a leading apostrophe (`'=1+1`), so Excel, LibreOffice and Google Sheets show it as text and do not run it. A name that
+  really begins with a minus (`-5 mm`) therefore shows as `'-5 mm`. The quantity is a number the plugin writes itself.
+- **Tools.** The list describes the model as the converter read it; a working copy made by the Edit tab (decimate, move) does not change it.
+
 ## Limits you should know
 
 - **Orca's file size limit.** Orca hands a custom editor only files up to **50 MB**. A larger file is not given to any

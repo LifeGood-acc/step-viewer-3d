@@ -32,7 +32,7 @@ import { installMeasureInteraction } from './shared/measure-wire.js'
 import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
-import { fitDistance, summarizeParts, buildRows, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
+import { fitDistance, summarizeParts, buildRows, buildBom, meshSignature, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
 
 const $ = (id) => document.getElementById(id)
 const CONVERTER_FAILED = 'converter_failed' // the code the worker sends; the page says it in the person's language
@@ -204,6 +204,7 @@ function setHasModel(has) {
 let model = null
 let parts = [] // one per converter mesh: { obj, tris, verts, faces, name, orig, tint, visible }
 let rows = [] // list rows from the assembly tree
+let bomMeshes = [] // per mesh: own name, B-rep faces, placement-independent numbers (for the parts list)
 const size = new THREE.Vector3()
 const center = new THREE.Vector3()
 let diag = 1
@@ -243,6 +244,7 @@ function disposeModel() {
   allMaterials = new Set()
   parts = []
   rows = []
+  bomMeshes = []
   if (chrome) {
     chrome.files.update(null)
     chrome.dims.update(null)
@@ -513,6 +515,7 @@ function buildModel(msg, unit, fileBytes, rec) {
   modelRoot.add(model)
   parts = newParts
   rows = buildRows(msg.root, msg.meshes.map((m) => m.name), (n) => t('part_n', { n }))
+  bomMeshes = msg.meshes.map((m) => ({ name: m.name, faces: m.faces.length, sig: meshSignature(m.position, m.index) })) // as the converter gave them: later tools do not change the parts list
   tree.reset()
   allMaterials = new Set([...shading.shared, ...parts.map((p) => p.orig)])
   unitInfo = unit
@@ -1257,6 +1260,18 @@ $('b-copy-details').onclick = () => {
   const rows = [...document.querySelectorAll('#stats dt')].map((dt) => [dt.textContent, dt.nextElementSibling ? dt.nextElementSibling.textContent : ''])
   if (extentText) rows.splice(rows.findIndex((r) => r[0] === t('s_name')) + 1, 0, [t('s_extent'), extentText]) // after the name (as the list was), the card shows the three numbers on top
   flash(copyText(detailsText(`${PLUGIN_NAME} ${t('stats')}`, rows)) ? t('copied') : t('copy_failed'))
+}
+// "Save parts list (CSV)": assembly path, part name and quantity, equal parts counted together (see buildBom in lib.js). Orca's Save dialog asks where.
+$('b-bom-csv').onclick = async () => {
+  if (!model) return
+  try {
+    const lines = buildBom(rows, bomMeshes)
+    const text = bomCsv(lines, [t('bom_col_path'), t('bom_col_name'), t('bom_col_count')], csvSeparator(locale))
+    const r = await saveBytes(bomFileName(lastStats && lastStats.name), 'text/csv', csvBytes(text))
+    if (r && r.status === 'saved') flash(t('bom_saved', { n: lines.length }))
+  } catch {
+    flash(t('bom_failed'))
+  }
 }
 // The quick path: the current view as a PNG, as it is shown (with the background), saved straight away.
 $('b-shot').onclick = async () => {
