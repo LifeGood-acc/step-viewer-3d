@@ -16,7 +16,7 @@ three.js. For STL, 3MF, GLB, PLY and OBJ files use the companion plugin **3D Mod
 
 ## STEP-Baugruppen ansehen
 
-Öffne eine STEP- oder STP-Datei in Orca, um Baugruppen und Einzelteile zu untersuchen. Wähle Teile im Baum aus, ändere ihre Farbe oder Sichtbarkeit und prüfe Maße, Einheiten oder einen Schnitt durch das Modell. Du kannst Ansichten und 3D-Kopien exportieren; die ursprüngliche STEP-Datei wird nicht verändert. Das Plugin verarbeitet die Datei offline und benötigt keine Berechtigungen.
+Öffne eine STEP- oder STP-Datei in Orca, um Baugruppen und Einzelteile zu untersuchen. Wähle Teile im Baum aus, ändere ihre Farbe oder Sichtbarkeit und prüfe Maße, Einheiten oder einen Schnitt durch das Modell. Du kannst Ansichten und 3D-Kopien exportieren; die ursprüngliche STEP-Datei wird nicht verändert. Die Stückliste (Baugruppenpfad, Teilname, Anzahl) speicherst du mit „Stückliste speichern (CSV)“ als CSV-Datei für eine Tabellenkalkulation. Das Plugin verarbeitet die Datei offline und benötigt keine Berechtigungen.
 
 ## What you can do
 
@@ -25,6 +25,7 @@ three.js. For STL, 3MF, GLB, PLY and OBJ files use the companion plugin **3D Mod
 - **Parts**: assemblies and parts as an indented list with a checkbox, color swatch and triangle count. Click a part in the
   view to select it, double-click a row to show only that part, **All / None / Invert** change everything, **Color by part**
   gives each part its own color. Colors stored in the STEP file (per part and per face) are shown.
+- **Parts list**: *Save parts list (CSV)* in the *Model* card saves assembly path, part name and quantity of the parts as a CSV file for a spreadsheet (see *Parts list (CSV)* below).
 - **Edges**: *Show edges* (Appearance menu, on by default) draws the CAD edges, the lines where two faces of a part meet (made from the converter's face ranges the first time you switch it on; a smooth fillet shows its seams, a flat face shows no triangulation lines). They follow the section plane. A tool that only moves, scales or converts the model keeps them (they are children of the parts); a tool that replaces the triangles (Decimate) makes the edges of those parts again as sharp edges (over 30 degrees), because their faces are not known any more, and says so. A part with more than 6 million triangles gets no edges.
 - **Assembly tree**: a group row has a fold button (▾ / ▸, reachable by keyboard) that hides its rows; a filter ignores the folds, and selecting a part in the view unfolds the groups above its row. The group's checkbox shows or hides the whole subtree.
 - **View menu** (select or keys `1` to `8`, every view fits the whole model), **section plane** along the file's X, Y or Z with a slider, **measuring** of the
@@ -152,7 +153,9 @@ Shortcuts are ignored while you type in the part filter. The section plane and t
 
 ## Parts list (CSV)
 
-**Save parts list (CSV)** (*Details* card, Info tab below 1200 px) writes the parts as a CSV file through Orca's Save dialog: the columns are
+![The Save parts list (CSV) button in the Model card, with the confirmation "Parts list saved (4 lines)" over the view](docs/images/parts-list.png)
+
+**Save parts list (CSV)** (in the *Model* card; in the *Info* tab below 1200 px) writes the parts as a CSV file through Orca's Save dialog: the columns are
 **assembly path**, **part name** and **quantity**. The path is the names of the assemblies above a part, joined with ` / ` (empty
 for a part at the top). Nothing is written without your click, the STEP file is never changed, and there are no new permissions.
 
