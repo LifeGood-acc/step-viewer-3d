@@ -515,7 +515,7 @@ function buildModel(msg, unit, fileBytes, rec) {
   modelRoot.add(model)
   parts = newParts
   rows = buildRows(msg.root, msg.meshes.map((m) => m.name), (n) => t('part_n', { n }))
-  bomMeshes = msg.meshes.map((m) => ({ name: m.name, faces: m.faces.length, sig: meshSignature(m.position, m.index), measures: meshMeasures(m.position, m.index) })) // as the converter gave them: later tools do not change the parts list
+  bomMeshes = msg.meshes.map((m) => ({ name: m.name, faces: m.faces.length, sig: meshSignature(m.position, m.index), get measures() { if (!this._m) this._m = meshMeasures(m.position, m.index); return this._m } })) // size and volume are worked out only when the extra columns are saved (the getter, once per part); the arrays stay referenced for that; // as the converter gave them: later tools do not change the parts list
   tree.reset()
   allMaterials = new Set([...shading.shared, ...parts.map((p) => p.orig)])
   unitInfo = unit

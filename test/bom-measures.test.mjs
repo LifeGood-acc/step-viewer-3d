@@ -135,5 +135,12 @@ test('the choice of columns is in both pages, both languages, and the button sen
   for (const f of ['index.html', 'panel.html']) assert.ok(readFileSync(join(editor, f), 'utf8').includes('id="b-bom-extra"'), f)
   for (const k of ['bom_x_tip', 'bom_x_none', 'bom_x_size', 'bom_x_mass', 'bom_col_length', 'bom_col_width', 'bom_col_height', 'bom_col_volume', 'bom_col_mass', 'bom_col_approx', 'bom_col_assumed']) assert.ok(STRINGS.en[k] && STRINGS.de[k], k)
   const js = readFileSync(join(editor, 'viewer.js'), 'utf8')
-  assert.ok(js.includes('bomExtraColumns(lines, labels') && js.includes('measures: meshMeasures(m.position, m.index)'))
+  assert.ok(js.includes('get measures()') && !js.includes('measures: meshMeasures(m.position, m.index)'), 'size and volume are worked out lazily, not at load')
+  let n = 0
+  const lazy = { name: 'B', faces: 6, sig: meshSignature(box(1, 2, 3).position, box(1, 2, 3).index), get measures() { n++; return { ext: [3, 2, 1], volume: 6 } } }
+  buildBom([leaf('B', 0)], [lazy])
+  assert.equal(n, 0, 'the default CSV never asks for them')
+  buildBom([leaf('B', 0)], [lazy], true)
+  assert.equal(n, 1)
+  assert.ok(js.includes('bomExtraColumns(lines, labels') && js.includes('this._m = meshMeasures(m.position, m.index)'))
 })

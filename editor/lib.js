@@ -725,7 +725,7 @@ export function buildBom(rows, meshes, withMeasures = false) {
       hit.count++
       continue
     }
-    const line = { path: pathText, name: String(m.name || '').trim() || r.name, count: 1, area: sig.area, edge2: sig.edge2, measures: m.measures || null }
+    const line = { path: pathText, name: String(m.name || '').trim() || r.name, count: 1, area: sig.area, edge2: sig.edge2, measures: withMeasures ? m.measures || null : null }
     list.push(line)
     lines.push(line)
   }
