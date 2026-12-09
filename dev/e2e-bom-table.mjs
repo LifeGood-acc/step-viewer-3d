@@ -118,6 +118,13 @@ try {
   check(off > before, `the tree dims the hidden parts (dimmed rows ${before} -> ${off})`)
   const linesAfter = await page.textContent('#bom-count')
   check(linesAfter.includes(`${expectLines} lines`) && linesAfter.includes(`${N} parts`), 'the parts table still lists every part')
+  // with the table open and the filter on, the tree's tool strip stays inside the tree and above the filter (in Orca, item 1142, it ran over the slider: .tree-wrap shrank to 120 px)
+  const lay = await page.evaluate(() => {
+    const r = (e) => e.getBoundingClientRect()
+    const strip = r(document.getElementById('tree-strip')), wrap = r(document.getElementById('tree-wrap')), filter = r(document.getElementById('small-range').parentElement)
+    return { strip: strip.bottom, wrap: wrap.bottom, filter: filter.top, open: document.getElementById('bom-card').open }
+  })
+  check(lay.open && lay.strip <= lay.wrap + 1 && lay.strip <= lay.filter + 1, `the tool strip ends inside the tree and above the size filter (strip ${Math.round(lay.strip)}, tree ${Math.round(lay.wrap)}, filter ${Math.round(lay.filter)})`)
   // the parts list file keeps them: with the filter on, "Save parts list (CSV)" still has a line for every line of the table and every quantity
   await page.click('#b-bom-csv')
   await page.waitForFunction(() => window.__savedData, null, { timeout: 10000 })
