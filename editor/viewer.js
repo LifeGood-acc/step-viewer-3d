@@ -16,6 +16,8 @@ import { createSelectionBox } from './shared/selection-three.js'
 import { initPartCard } from './shared/part-card.js'
 import { unitFromFile, DENSITIES, densityOf } from './shared/weight-core.js'
 import { createPartTree } from './shared/part-tree-ui.js'
+import { createBomTable, createSmallFilter } from './shared/part-bom-ui.js'
+import { sizesFromLines } from './shared/part-bom-core.js'
 import { PLUGIN_VERSION } from './version.js'
 import * as S from './shared/tools-scene.js'
 import { dragReducer, planOpen } from './shared/core.js'
@@ -32,7 +34,7 @@ import { installMeasureInteraction } from './shared/measure-wire.js'
 import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
-import { fitDistance, summarizeParts, buildRows, buildBom, meshSignature, meshMeasures, bomExtraColumns, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
+import { fitDistance, summarizeParts, buildRows, buildBom, meshSignature, meshMeasures, meshExtent, bomExtraColumns, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
 
 const $ = (id) => document.getElementById(id)
 const CONVERTER_FAILED = 'converter_failed' // the code the worker sends; the page says it in the person's language
@@ -245,6 +247,9 @@ function disposeModel() {
   parts = []
   rows = []
   bomMeshes = []
+  bomLines = null
+  bomLeaf = null
+  extGen++
   if (chrome) {
     chrome.files.update(null)
     chrome.dims.update(null)
@@ -515,7 +520,7 @@ function buildModel(msg, unit, fileBytes, rec) {
   modelRoot.add(model)
   parts = newParts
   rows = buildRows(msg.root, msg.meshes.map((m) => m.name), (n) => t('part_n', { n }))
-  bomMeshes = msg.meshes.map((m) => ({ name: m.name, faces: m.faces.length, sig: meshSignature(m.position, m.index), get measures() { if (!this._m) this._m = meshMeasures(m.position, m.index); return this._m } })) // size and volume are worked out only when the extra columns are saved (the getter, once per part); the arrays stay referenced for that; // as the converter gave them: later tools do not change the parts list
+  bomMeshes = msg.meshes.map((m) => ({ name: m.name, faces: m.faces.length, sig: meshSignature(m.position, m.index), get measures() { if (!this._m) this._m = meshMeasures(m.position, m.index); return this._m }, get ext() { if (this._e === undefined) this._e = meshExtent(m.position, m.index); return this._e } })) // size and volume are worked out only when the extra columns are saved (the getter, once per part); the arrays stay referenced for that; // as the converter gave them: later tools do not change the parts list
   tree.reset()
   allMaterials = new Set([...shading.shared, ...parts.map((p) => p.orig)])
   unitInfo = unit
@@ -538,6 +543,7 @@ function buildModel(msg, unit, fileBytes, rec) {
   lastStats = { quality: msg.quality || state.quality, readMs: msg.ms, buildMs: performance.now() - t0, wasmMB: msg.wasmMB, fileBytes, name: rec.name, source: rec.source }
   buildStats()
   buildRowList()
+  bomModelChanged()
   $('stats-sec').hidden = false
   $('sec-sec').hidden = false
   setStateAttr('ok')
@@ -914,7 +920,7 @@ const tree = createPartTree({
   count: $('part-count'),
   note: () => $('parts-note'),
   getRows: () => rows,
-  getPart: (k) => parts[k],
+  getPart: (k) => treeView(parts[k]),
   swatch: rowSwatch,
   searchText: (r) => r.name,
   nameSrc: (r) => r.src || 'file',
@@ -931,6 +937,92 @@ const tree = createPartTree({
   },
   isMulti: () => multiSelect
 })
+
+// ---- the parts table and the small-parts filter (G-S1; part-bom-ui.js, the same in both viewers) ----
+let bomLines = null // buildBom with the part indices of every line, made once per model; `ext` is worked out in idle slices
+let bomLeaf = null // part index -> row of the tree that holds exactly that part
+let extGen = 0
+let bomUi = null
+let smallFilter = null
+function bomLinesNow() {
+  if (!bomLines) bomLines = buildBom(rows, bomMeshes, false, true).map((l) => ({ ...l, ext: undefined }))
+  return bomLines
+}
+const bomOpen = () => !!$('bom-card') && $('bom-card').open
+function startExtents() { // the size of every line, a few milliseconds at a time (about 0.3 ms per part measured; the page stays usable)
+  const gen = ++extGen
+  const lines = bomLinesNow()
+  let at = 0
+  const slice = () => {
+    if (gen !== extGen) return
+    const t0 = performance.now()
+    while (at < lines.length && performance.now() - t0 < 8) {
+      const l = lines[at++]
+      l.ext = bomMeshes[l.meshes[0]].ext || null
+    }
+    if (at < lines.length) return void setTimeout(slice, 0)
+    if (smallFilter) smallFilter.refresh()
+    if (bomUi && bomOpen()) bomUi.render()
+  }
+  setTimeout(slice, 0)
+}
+function bomModelChanged() {
+  bomLines = null
+  bomLeaf = null
+  if (!bomUi) return
+  smallFilter.reset()
+  if (!parts.length) return
+  startExtents()
+  if (bomOpen()) bomUi.render()
+}
+// A click in the table: select every part of the line(s). The selection stays row based (selRows), so a line becomes the rows of its parts.
+function selectFromTable(list, mode) {
+  if (!bomLeaf) {
+    bomLeaf = new Map()
+    rows.forEach((r, i) => {
+      if (!r.group && r.meshes.length === 1) bomLeaf.set(r.meshes[0], i)
+    })
+  }
+  const target = [...new Set(list.map((k) => bomLeaf.get(k)).filter((i) => i !== undefined))]
+  if (!target.length) return
+  if (mode === 'toggle') {
+    const all = target.every((i) => selRows.has(i))
+    for (const i of target) {
+      if (all) selRows.delete(i)
+      else selRows.add(i)
+    }
+  } else {
+    selRows.clear()
+    for (const i of target) selRows.add(i)
+  }
+  selectedRow = selRows.size ? [...selRows][selRows.size - 1] : -1
+  syncSelection(true)
+}
+function initBomUi() {
+  if (!$('bom-host') || !$('small-host')) return
+  const sizeText = (l) => (l.ext ? `${F.len(l.ext[0])} ${unitInfo.short}${unitFromFile(unitInfo.mode) ? '' : '*'}` : '')
+  bomUi = createBomTable({ t, fmt: F.int, host: $('bom-host'), getLines: () => (model ? bomLinesNow() : []), sizeText, selected: () => new Set(selectedIndices()), onSelect: selectFromTable })
+  smallFilter = createSmallFilter({
+    t,
+    fmt: F.dec,
+    host: $('small-host'),
+    sizes: () => (model ? sizesFromLines(bomLinesNow(), parts.length) : []),
+    diagonal: () => diag,
+    limitText: (v) => `${F.len(v)} ${unitInfo.short}`,
+    apply: (hidden) => {
+      parts.forEach((p, k) => {
+        p.sizeHidden = hidden.has(k)
+        p.obj.visible = shownPart(p)
+      })
+      tree.updateVisibility()
+      requestRender()
+    }
+  })
+  $('bom-card').addEventListener('toggle', () => {
+    if (bomOpen() && model) bomUi.render()
+  })
+}
+
 function buildRowList() {
   updateControls()
   $('part-sec').hidden = parts.length < 2
@@ -944,10 +1036,17 @@ function buildRowList() {
   tree.render()
 }
 
+// What the person sees: their own tick AND not hidden by the size filter (`sizeHidden` is separate, so the export keeps what `visible` says).
+const shownPart = (p) => p.visible && !p.sizeHidden
+// The tree draws the effective state (a part hidden by size is dimmed and unticked like any hidden part).
+function treeView(p) {
+  return (p._tv ??= { get visible() { return shownPart(p) }, get tris() { return p.tris }, get verts() { return p.verts }, get kind() { return p.kind } })
+}
 function setVisible(indices, v, notify = true) {
   for (const i of indices) {
     parts[i].visible = v
-    parts[i].obj.visible = v
+    if (v) parts[i].sizeHidden = false // an explicit "show" wins over the size filter
+    parts[i].obj.visible = shownPart(parts[i])
   }
   if (notify) invalidateExport()
 }
@@ -958,7 +1057,10 @@ function setAllVisible(fn) {
   requestRender()
 }
 
-$('l-all').onclick = () => setAllVisible(() => true)
+$('l-all').onclick = () => {
+  if (smallFilter) smallFilter.reset() // "show all" also switches the size filter off
+  setAllVisible(() => true)
+}
 $('l-none').onclick = () => setAllVisible(() => false)
 $('l-inv').onclick = () => setAllVisible((p) => !p.visible)
 $('l-color').onclick = () => {
@@ -1016,6 +1118,7 @@ function syncSelection(scroll) {
   if (selectedRow >= 0 && !selRows.has(selectedRow)) selectedRow = selRows.size ? [...selRows][selRows.size - 1] : -1
   selFrame.set(selRows.size ? selectionBox3() : null) // a dashed box in the viewer accent around everything selected
   tree.updateSelection()
+  if (bomUi) bomUi.updateSelection()
   if (scroll && selectedRow >= 0) tree.reveal(selectedRow) // a row inside a folded group is shown by unfolding the groups above it
   if (partCard) partCard.update()
   updateControls() // the info tab names the selection
@@ -1064,7 +1167,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (!state.measure && parts.length < 2) return
   const r = canvas.getBoundingClientRect()
   ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -(((e.clientY - r.top) / r.height) * 2 - 1)), camera)
-  const hit = pickHit(parts.filter((p) => p.visible).map((p) => p.obj))
+  const hit = pickHit(parts.filter((p) => shownPart(p)).map((p) => p.obj))
   if (state.measure) {
     if (hit) measure.add(hit)
     return
@@ -1831,6 +1934,7 @@ $('b-open').onclick = () => $('file-input').click()
 new ResizeObserver(resize).observe($('stage'))
 // the toolbar, the side tabs and the measuring bar are built from the page's elements (chrome-layout.js), before the shell wires them
 chrome = buildChrome({ t, locale, version: PLUGIN_VERSION, step: true, tabPref: { get: () => prefs.tab, set: (v) => ((prefs.tab = v), savePrefs()) } })
+initBomUi() // the hosts of the parts table and the size filter exist now (chrome-layout.js)
 const shell = initShell({ getPrefs: () => prefs, savePrefs, onLayout: resize, popovers: chrome.popovers })
 chrome.hooks.fitAll = () => resetView()
 chrome.hooks.lookFrom = (dir) => lookFrom(dir)
@@ -1876,7 +1980,7 @@ installMeasureInteraction({
   pickAt: (x, y) => {
     const r = canvas.getBoundingClientRect()
     ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -(((y - r.top) / r.height) * 2 - 1)), camera)
-    return pickHit(parts.filter((p) => p.kind === 'mesh' && p.visible).map((p) => p.obj))
+    return pickHit(parts.filter((p) => p.kind === 'mesh' && shownPart(p)).map((p) => p.obj))
   }
 })
 syncMeasureBar()

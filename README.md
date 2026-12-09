@@ -26,6 +26,7 @@ three.js. For STL, 3MF, GLB, PLY and OBJ files use the companion plugin **3D Mod
   view to select it, double-click a row to show only that part, **All / None / Invert** change everything, **Color by part**
   gives each part its own color. Colors stored in the STEP file (per part and per face) are shown.
 - **Parts list**: *Save parts list (CSV)* in the *Model* card saves assembly path, part name and quantity of the parts as a CSV file for a spreadsheet (see *Parts list (CSV)* below).
+- **Parts table and small parts**: in the *Parts* tab, *Parts table* folds out the same list as a table (assembly, part, quantity, size: the longest edge of the part) with a search, sorting and *Select matches*; a click on a line selects all its parts. *Hide small parts* hides parts smaller than a share of the model's diagonal in the view only: the parts list, the CSV and every export keep all parts. Equal parts are grouped by a guess (name, faces, triangles and size), because the converter gives no part id.
 - **Edges**: *Show edges* (Appearance menu, on by default) draws the CAD edges, the lines where two faces of a part meet (made from the converter's face ranges the first time you switch it on; a smooth fillet shows its seams, a flat face shows no triangulation lines). They follow the section plane. A tool that only moves, scales or converts the model keeps them (they are children of the parts); a tool that replaces the triangles (Decimate) makes the edges of those parts again as sharp edges (over 30 degrees), because their faces are not known any more, and says so. A part with more than 6 million triangles gets no edges.
 - **Assembly tree**: a group row has a fold button (▾ / ▸, reachable by keyboard) that hides its rows; a filter ignores the folds, and selecting a part in the view unfolds the groups above its row. The group's checkbox shows or hides the whole subtree.
 - **View menu** (select or keys `1` to `8`, every view fits the whole model), **section plane** along the file's X, Y or Z with a slider, **measuring** of the
@@ -180,6 +181,7 @@ for a part at the top). Nothing is written without your click, the STEP file is 
   when the unit was read from the file. If the unit is assumed, the size and volume headers say *unit assumed* and the mass cell is empty. An empty cell means
   "not available", never 0. Numbers have at most 6 significant digits, with a decimal comma in the German file and a point in English; a line shows the
   size and volume of the first placed copy of a part (equal parts, within 0.01 %, have equal numbers).
+- **Small parts filter.** A part hidden by size is not hidden for the export: *only visible parts* still exports it, and the CSV lists it. Size marked * = the unit was assumed, not read from the file.
 - **Tools.** The list describes the model as the converter read it; a working copy made by the Edit tab (decimate, move) does not change it.
 
 ## Limits you should know

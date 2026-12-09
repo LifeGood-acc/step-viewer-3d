@@ -144,3 +144,15 @@ test('the choice of columns is in both pages, both languages, and the button sen
   assert.equal(n, 1)
   assert.ok(js.includes('bomExtraColumns(lines, labels') && js.includes('this._m = meshMeasures(m.position, m.index)'))
 })
+
+test('with indices every line names the mesh of every placed copy; without them the lines are the same as before (G-S1 parts table)', () => {
+  const meshes = [mk('Block', box(10, 20, 30)), mk('Pin', box(2, 2, 9)), mk('Block', box(10, 20, 30, { turn: 1, move: [9, 9, 9] })), mk('Block', box(10, 20, 30, { move: [40, 0, 0] }))]
+  const rows = [leaf('Block', 0), leaf('Pin', 1), leaf('Block', 2), leaf('Block', 3)]
+  const ix = buildBom(rows, meshes, false, true)
+  assert.deepEqual(ix, [{ path: '', name: 'Block', count: 3, meshes: [0, 2, 3] }, { path: '', name: 'Pin', count: 1, meshes: [1] }])
+  assert.deepEqual(buildBom(rows, meshes), ix.map(({ meshes: _m, ...l }) => l))
+  const both = buildBom(rows, meshes, true, true)
+  assert.deepEqual(both.map((l) => l.meshes), [[0, 2, 3], [1]])
+  assert.ok(both[0].ext && both[0].ext.length === 3)
+  for (const l of ix) assert.equal(l.meshes.length, l.count)
+})

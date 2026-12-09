@@ -704,7 +704,7 @@ const near = (a, b) => Math.abs(a - b) <= BOM_TOLERANCE * Math.max(Math.abs(a), 
 
 /** The parts list from the list rows (buildRows) and one description per mesh: [{ name (the mesh's own name), faces, sig (meshSignature) }].
  *  Returns [{ path, name, count }] in the order of the tree. A group row is an assembly (it adds to the path), every other row is one placed part. */
-export function buildBom(rows, meshes, withMeasures = false) {
+export function buildBom(rows, meshes, withMeasures = false, withIndices = false) { // withIndices: each line also carries `meshes`, the mesh index of every placed copy (the parts table selects them)
   const lines = []
   const buckets = new Map() // discrete key -> lines with that key (compared by the two sums)
   let path = [] // names of the open assemblies, by depth
@@ -723,15 +723,17 @@ export function buildBom(rows, meshes, withMeasures = false) {
     const hit = list.find((l) => near(l.area, sig.area) && near(l.edge2, sig.edge2))
     if (hit) {
       hit.count++
+      hit.meshIdx.push(r.meshes[0])
       continue
     }
-    const line = { path: pathText, name: String(m.name || '').trim() || r.name, count: 1, area: sig.area, edge2: sig.edge2, measures: withMeasures ? m.measures || null : null }
+    const line = { path: pathText, name: String(m.name || '').trim() || r.name, count: 1, meshIdx: [r.meshes[0]], area: sig.area, edge2: sig.edge2, measures: withMeasures ? m.measures || null : null }
     list.push(line)
     lines.push(line)
   }
   // size and volume are those of the FIRST placed copy of the part (equal parts have equal size and volume within the tolerance above)
-  if (withMeasures) return lines.map(({ path: p, name, count, measures }) => ({ path: p, name, count, ext: measures ? measures.ext : null, volume: measures ? measures.volume : null }))
-  return lines.map(({ path: p, name, count }) => ({ path: p, name, count }))
+  const ix = (l) => (withIndices ? { meshes: l.meshIdx } : {})
+  if (withMeasures) return lines.map((l) => ({ path: l.path, name: l.name, count: l.count, ext: l.measures ? l.measures.ext : null, volume: l.measures ? l.measures.volume : null, ...ix(l) }))
+  return lines.map((l) => ({ path: l.path, name: l.name, count: l.count, ...ix(l) }))
 }
 
 /** One CSV field. Text that a spreadsheet would read as a formula (it begins, after blanks, with = + - @, or begins with a tab or a line break)
