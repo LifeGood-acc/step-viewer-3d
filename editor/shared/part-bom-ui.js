@@ -195,10 +195,11 @@ export function createBomTable({ t, fmt, host, getLines, sizeText, selected, onS
 /**
  * The small-parts filter: a slider "hide parts smaller than x % of the model's diagonal". The viewer keeps the real state
  * (`sizeHidden` per part, apart from the user's own visibility); this widget only chooses the set.
- * opts: t, fmt, host, sizes() (size per part index, null = unknown), diagonal() (of the whole model), limitText(limit) (the limit with its unit), apply(Set of part indices, percent)
+ * opts: t, fmt, host, sizes() (size per part index, null = unknown), diagonal() (of the whole model), limitText(limit) (the limit with its unit), apply(Set of part indices, percent),
+ *   exportNote: the key of the sentence that says what keeps the hidden parts (the STEP viewer names its CSV, the Model Viewer has none)
  * Returns { refresh(), reset(), percent() }.
  */
-export function createSmallFilter({ t, fmt, host, sizes, diagonal, limitText, apply }) {
+export function createSmallFilter({ t, fmt, host, sizes, diagonal, limitText, apply, exportNote = 'ch_small_export' }) {
   const slider = el('input', { type: 'range', id: 'small-range', min: '0', max: String(SMALL_MAX), step: String(SMALL_STEP), value: '0' })
   slider.setAttribute('aria-label', t('ch_small_label'))
   const out = el('output', { id: 'small-out', className: 'muted' })
@@ -220,7 +221,7 @@ export function createSmallFilter({ t, fmt, host, sizes, diagonal, limitText, ap
     out.textContent = pct > 0 ? `${fmt(pct)} % ${limit > 0 ? `(${limitText(limit)})` : ''}` : t('ch_small_off')
     slider.setAttribute('aria-valuetext', out.textContent)
     const parts = []
-    if (pct > 0) parts.push(t('ch_small_hidden', { n: fmt(hidden.size), total: fmt(s.length) }), t('ch_small_export'))
+    if (pct > 0) parts.push(t('ch_small_hidden', { n: fmt(hidden.size), total: fmt(s.length) }), t(exportNote))
     if (pct > 0 && known < s.length) parts.push(t('ch_small_unknown', { n: fmt(s.length - known) }))
     note.textContent = parts.join(' ')
     note.hidden = !parts.length
