@@ -172,6 +172,14 @@ for a part at the top). Nothing is written without your click, the STEP file is 
 - **Formula safety.** Every text field (path and name) that begins, after blanks, with `=`, `+`, `-` or `@`, or with a tab or a line
   break, gets a leading apostrophe (`'=1+1`), so Excel, LibreOffice and Google Sheets show it as text and do not run it. A name that
   really begins with a minus (`-5 mm`) therefore shows as `'-5 mm`. The quantity is a number the plugin writes itself.
+- **Extra columns (optional).** The menu next to the button adds columns **after** the quantity; the default adds nothing, so the file is the one described above.
+  *Add size and volume* writes **length, width, height** (the three edges of the smallest box round the part, longest first; found from the part's own axes and
+  flat faces, so a moved, turned or mirrored copy gives the same numbers; for a free-form part the box is close, not guaranteed to be the smallest) and the
+  **volume** (from the triangle mesh: an approximation, empty for a part whose mesh is not closed or has more than 3 million triangles). *…and mass* also writes the
+  **mass in grams** = volume × the guide density you pick from the list (the same list as *Estimate the weight*; nothing is assumed unless you pick one), and only
+  when the unit was read from the file. If the unit is assumed, the size and volume headers say *unit assumed* and the mass cell is empty. An empty cell means
+  "not available", never 0. Numbers have at most 6 significant digits, with a decimal comma in the German file and a point in English; a line shows the
+  size and volume of the first placed copy of a part (equal parts, within 0.01 %, have equal numbers).
 - **Tools.** The list describes the model as the converter read it; a working copy made by the Edit tab (decimate, move) does not change it.
 
 ## Limits you should know

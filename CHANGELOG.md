@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Parts list as CSV**: *Save parts list (CSV)* in the Details card saves assembly path, part name and quantity (UTF-8 with byte order mark, CRLF, semicolon in the German interface, comma in English). Equal parts are counted by part name, face, triangle and vertex counts, motion-invariant surface area and edge sums, and the assembly path; never by the display name alone. Text fields that a spreadsheet could read as a formula get a leading apostrophe. Tests are in `test/lib.test.mjs` and `dev/e2e-bom.mjs`. No new permission, library or network access; the existing views and imports are unchanged.
+- **Parts list, optional columns**: a menu next to *Save parts list (CSV)* adds, after the quantity, length, width, height (smallest box round the part, longest first), the volume (triangle mesh, an approximation) and, with a guide density you pick, the mass in grams (only with a unit read from the file). Empty cell = not available. Default unchanged: the three columns. Tests: `test/bom-measures.test.mjs`.
 - Liste der Teile als CSV (Deutsch): *Stückliste speichern (CSV)* speichert Baugruppenpfad, Teilname und Anzahl; Trennzeichen Semikolon in der deutschen Oberfläche, Komma in der englischen; Texte, die eine Tabellenkalkulation als Formel lesen würde, bekommen ein vorangestelltes Apostroph.
 
 ## 0.35.1

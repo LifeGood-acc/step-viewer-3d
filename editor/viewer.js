@@ -14,7 +14,7 @@ import { controlsState } from './shared/controls-core.js'
 import { migratePrefs, isNewerPrefs, bgModeOf, bgColorOf, nextBgMode, withBg, defaultState, resetPrefs } from './shared/prefs-core.js'
 import { createSelectionBox } from './shared/selection-three.js'
 import { initPartCard } from './shared/part-card.js'
-import { unitFromFile } from './shared/weight-core.js'
+import { unitFromFile, DENSITIES, densityOf } from './shared/weight-core.js'
 import { createPartTree } from './shared/part-tree-ui.js'
 import { PLUGIN_VERSION } from './version.js'
 import * as S from './shared/tools-scene.js'
@@ -32,7 +32,7 @@ import { installMeasureInteraction } from './shared/measure-wire.js'
 import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
-import { fitDistance, summarizeParts, buildRows, buildBom, meshSignature, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
+import { fitDistance, summarizeParts, buildRows, buildBom, meshSignature, meshMeasures, bomExtraColumns, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
 
 const $ = (id) => document.getElementById(id)
 const CONVERTER_FAILED = 'converter_failed' // the code the worker sends; the page says it in the person's language
@@ -515,7 +515,7 @@ function buildModel(msg, unit, fileBytes, rec) {
   modelRoot.add(model)
   parts = newParts
   rows = buildRows(msg.root, msg.meshes.map((m) => m.name), (n) => t('part_n', { n }))
-  bomMeshes = msg.meshes.map((m) => ({ name: m.name, faces: m.faces.length, sig: meshSignature(m.position, m.index) })) // as the converter gave them: later tools do not change the parts list
+  bomMeshes = msg.meshes.map((m) => ({ name: m.name, faces: m.faces.length, sig: meshSignature(m.position, m.index), measures: meshMeasures(m.position, m.index) })) // as the converter gave them: later tools do not change the parts list
   tree.reset()
   allMaterials = new Set([...shading.shared, ...parts.map((p) => p.orig)])
   unitInfo = unit
@@ -1262,11 +1262,26 @@ $('b-copy-details').onclick = () => {
   flash(copyText(detailsText(`${PLUGIN_NAME} ${t('stats')}`, rows)) ? t('copied') : t('copy_failed'))
 }
 // "Save parts list (CSV)": assembly path, part name and quantity, equal parts counted together (see buildBom in lib.js). Orca's Save dialog asks where.
+{ // the choice of extra columns: none (the old file), size and volume, or size, volume and mass with a guide density (nothing is assumed unless you pick it)
+  const sel = $('b-bom-extra')
+  const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.append(o) }
+  add('', t('bom_x_none'))
+  add('size', t('bom_x_size'))
+  for (const d of DENSITIES) add(d.k, `${t('bom_x_mass')}${t('pc_dens_' + d.k)} (${d.v} g/cm³)`)
+}
 $('b-bom-csv').onclick = async () => {
   if (!model) return
   try {
-    const lines = buildBom(rows, bomMeshes)
-    const text = bomCsv(lines, [t('bom_col_path'), t('bom_col_name'), t('bom_col_count')], csvSeparator(locale))
+    const choice = $('b-bom-extra').value // '' = the three columns of before, 'size' = + size and volume, else a density key = + mass
+    const header = [t('bom_col_path'), t('bom_col_name'), t('bom_col_count')]
+    let lines = buildBom(rows, bomMeshes, choice !== '')
+    if (choice !== '') {
+      const labels = { length: t('bom_col_length'), width: t('bom_col_width'), height: t('bom_col_height'), volume: t('bom_col_volume'), mass: t('bom_col_mass'), approx: t('bom_col_approx'), assumed: t('bom_col_assumed') }
+      const x = bomExtraColumns(lines, labels, { unit: unitInfo.short, mode: unitInfo.mode, density: choice === 'size' ? null : densityOf(choice), comma: locale === 'de' })
+      header.push(...x.header)
+      lines = x.lines
+    }
+    const text = bomCsv(lines, header, csvSeparator(locale))
     const r = await saveBytes(bomFileName(lastStats && lastStats.name), 'text/csv', csvBytes(text))
     if (r && r.status === 'saved') flash(t('bom_saved', { n: lines.length }))
   } catch {

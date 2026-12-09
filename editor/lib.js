@@ -7,6 +7,8 @@ import { SESSION_STRINGS } from './shared/session-strings.js'
 import { STUDIO_STRINGS } from './shared/studio-strings.js'
 import { PARTINFO_STRINGS } from './shared/partinfo-strings.js'
 import { MEASURE_STRINGS } from './shared/measure-strings.js'
+import { analyzeMesh } from './shared/mesh-tools.js'
+import { weightGrams, unitFromFile } from './shared/weight-core.js'
 import { CHROME_STRINGS } from './shared/chrome-strings.js'
 
 // ---------- strings ----------
@@ -117,6 +119,17 @@ export const STRINGS = {
     bom_col_count: 'Quantity',
     bom_saved: 'Parts list saved ({n} lines).',
     bom_failed: 'The parts list could not be saved here.',
+    bom_x_tip: 'Extra columns: size, volume, mass',
+    bom_x_none: 'Columns: path, name, quantity',
+    bom_x_size: 'Add size and volume',
+    bom_x_mass: 'Add size, volume and mass: ',
+    bom_col_length: 'Length',
+    bom_col_width: 'Width',
+    bom_col_height: 'Height',
+    bom_col_volume: 'Volume',
+    bom_col_mass: 'Mass',
+    bom_col_approx: 'mesh approximation',
+    bom_col_assumed: 'unit assumed',
     section_title: 'Section',
     sec_off: 'Off',
     sec_axis: 'Cut along',
@@ -285,6 +298,17 @@ export const STRINGS = {
     bom_col_count: 'Anzahl',
     bom_saved: 'Stückliste gespeichert ({n} Zeilen).',
     bom_failed: 'Die Stückliste konnte hier nicht gespeichert werden.',
+    bom_x_tip: 'Zusatzspalten: Größe, Volumen, Masse',
+    bom_x_none: 'Spalten: Pfad, Name, Anzahl',
+    bom_x_size: 'Größe und Volumen ergänzen',
+    bom_x_mass: 'Größe, Volumen und Masse ergänzen: ',
+    bom_col_length: 'Länge',
+    bom_col_width: 'Breite',
+    bom_col_height: 'Höhe',
+    bom_col_volume: 'Volumen',
+    bom_col_mass: 'Masse',
+    bom_col_approx: 'Netz-Näherung',
+    bom_col_assumed: 'Einheit angenommen',
     section_title: 'Schnitt',
     sec_off: 'Aus',
     sec_axis: 'Schnitt entlang',
@@ -561,11 +585,126 @@ export function meshSignature(position, index) {
   return { tris, verts: Math.floor(position.length / 3), area, edge2 }
 }
 
+// ---------- size and volume of one part (for the optional parts list columns) ----------
+const MEASURE_TRIANGLE_BUDGET = 3e6 // above this many triangles in one part the volume is not computed (the cell stays empty), the size still is
+
+// Size of a part that does not depend on how it is placed: the three edges of the smallest box that fits round it, longest first, or null.
+// The box is tried in a few frames taken from the part itself (its principal axes, and the directions of its biggest flat faces with the
+// in-plane axes of the points); the smallest volume wins. For a box, a plate, a cylinder or a bolt that is the true box; a free-form part gets
+// a box that is close but not guaranteed to be the smallest. Moved, turned or mirrored copies of a part give the same three numbers.
+export function meshExtent(position, index) {
+  const tris = Math.floor(index.length / 3)
+  if (!tris) return null
+  const used = new Uint8Array(Math.floor(position.length / 3))
+  const norm = [] // clusters of equal face directions: { n: [x,y,z], area }
+  for (let k = 0; k < tris; k++) {
+    const ia = index[3 * k], ib = index[3 * k + 1], ic = index[3 * k + 2]
+    used[ia] = used[ib] = used[ic] = 1
+    const a = ia * 3, b = ib * 3, c = ic * 3
+    const ux = position[b] - position[a], uy = position[b + 1] - position[a + 1], uz = position[b + 2] - position[a + 2]
+    const vx = position[c] - position[a], vy = position[c + 1] - position[a + 1], vz = position[c + 2] - position[a + 2]
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+    const len = Math.hypot(nx, ny, nz)
+    if (!(len > 0)) continue
+    nx /= len; ny /= len; nz /= len
+    let hit = null
+    for (const cl of norm) {
+      const d = cl.n[0] * nx + cl.n[1] * ny + cl.n[2] * nz
+      if (Math.abs(d) > 0.99999) { hit = cl; break }
+    }
+    if (hit) hit.area += len / 2
+    else if (norm.length < 256) norm.push({ n: [nx, ny, nz], area: len / 2 })
+  }
+  const pts = []
+  for (let i = 0; i < used.length; i++) if (used[i]) pts.push(position[3 * i], position[3 * i + 1], position[3 * i + 2])
+  const count = pts.length / 3
+  if (!count) return null
+  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2]
+  const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]
+  const unit = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return l > 0 ? [v[0] / l, v[1] / l, v[2] / l] : null }
+  const frames = []
+  // principal axes of the points (Jacobi on the covariance)
+  let mx = 0, my = 0, mz = 0
+  for (let i = 0; i < count; i++) { mx += pts[3 * i]; my += pts[3 * i + 1]; mz += pts[3 * i + 2] }
+  mx /= count; my /= count; mz /= count
+  const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  for (let i = 0; i < count; i++) {
+    const d = [pts[3 * i] - mx, pts[3 * i + 1] - my, pts[3 * i + 2] - mz]
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) C[r][c] += d[r] * d[c]
+  }
+  const V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  for (let sweep = 0; sweep < 30; sweep++) {
+    let off = 0
+    for (let p = 0; p < 2; p++) for (let q = p + 1; q < 3; q++) {
+      off += Math.abs(C[p][q])
+      if (Math.abs(C[p][q]) < 1e-30) continue
+      const th = (C[q][q] - C[p][p]) / (2 * C[p][q])
+      const t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1))
+      const c = 1 / Math.sqrt(t * t + 1), sn = t * c
+      for (let k = 0; k < 3; k++) { const a = C[k][p], b = C[k][q]; C[k][p] = c * a - sn * b; C[k][q] = sn * a + c * b }
+      for (let k = 0; k < 3; k++) { const a = C[p][k], b = C[q][k]; C[p][k] = c * a - sn * b; C[q][k] = sn * a + c * b }
+      for (let k = 0; k < 3; k++) { const a = V[k][p], b = V[k][q]; V[k][p] = c * a - sn * b; V[k][q] = sn * a + c * b }
+    }
+    if (off < 1e-24) break
+  }
+  frames.push([[V[0][0], V[1][0], V[2][0]], [V[0][1], V[1][1], V[2][1]], [V[0][2], V[1][2], V[2][2]]])
+  const top = norm.sort((a, b) => b.area - a.area).slice(0, 6).map((c) => c.n)
+  const planeAxes = (n) => { // the in-plane principal axes of the points seen along n
+    const h = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
+    const u = unit(cross(n, h)), w = cross(n, u)
+    let sxx = 0, syy = 0, sxy = 0
+    for (let i = 0; i < count; i++) {
+      const p = [pts[3 * i] - mx, pts[3 * i + 1] - my, pts[3 * i + 2] - mz]
+      const x = dot(p, u), y = dot(p, w)
+      sxx += x * x; syy += y * y; sxy += x * y
+    }
+    const a = 0.5 * Math.atan2(2 * sxy, sxx - syy)
+    const ca = Math.cos(a), sa = Math.sin(a)
+    const e1 = [u[0] * ca + w[0] * sa, u[1] * ca + w[1] * sa, u[2] * ca + w[2] * sa]
+    return [n, e1, cross(n, e1)]
+  }
+  for (const n of top) frames.push(planeAxes(n))
+  for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) {
+    if (Math.abs(dot(top[i], top[j])) > 0.01) continue
+    const v = unit(cross(top[i], top[j]))
+    if (v) frames.push([top[i], v, cross(top[i], v)])
+  }
+  let best = null
+  for (const f of frames) {
+    const ext = f.map((ax) => {
+      let lo = Infinity, hi = -Infinity
+      for (let i = 0; i < count; i++) {
+        const d = pts[3 * i] * ax[0] + pts[3 * i + 1] * ax[1] + pts[3 * i + 2] * ax[2]
+        if (d < lo) lo = d
+        if (d > hi) hi = d
+      }
+      return hi - lo
+    })
+    const vol = ext[0] * ext[1] * ext[2]
+    if (!best || vol < best.vol * (1 - 1e-9)) best = { vol, ext }
+  }
+  return best.ext.sort((a, b) => b - a)
+}
+
+// { ext: [longest, middle, shortest] | null, volume: enclosed volume of the mesh in model units cubed | null (open mesh, too big, or none) }
+export function meshMeasures(position, index) {
+  let volume = null
+  try {
+    if (Math.floor(index.length / 3) <= MEASURE_TRIANGLE_BUDGET) {
+      const a = analyzeMesh(position, index)
+      if (a && a.watertight && typeof a.volume === 'number' && Number.isFinite(a.volume)) volume = Math.abs(a.volume)
+    }
+  } catch {
+    volume = null
+  }
+  return { ext: meshExtent(position, index), volume }
+}
+
 const near = (a, b) => Math.abs(a - b) <= BOM_TOLERANCE * Math.max(Math.abs(a), Math.abs(b), 1e-12)
 
 /** The parts list from the list rows (buildRows) and one description per mesh: [{ name (the mesh's own name), faces, sig (meshSignature) }].
  *  Returns [{ path, name, count }] in the order of the tree. A group row is an assembly (it adds to the path), every other row is one placed part. */
-export function buildBom(rows, meshes) {
+export function buildBom(rows, meshes, withMeasures = false) {
   const lines = []
   const buckets = new Map() // discrete key -> lines with that key (compared by the two sums)
   let path = [] // names of the open assemblies, by depth
@@ -586,10 +725,12 @@ export function buildBom(rows, meshes) {
       hit.count++
       continue
     }
-    const line = { path: pathText, name: String(m.name || '').trim() || r.name, count: 1, area: sig.area, edge2: sig.edge2 }
+    const line = { path: pathText, name: String(m.name || '').trim() || r.name, count: 1, area: sig.area, edge2: sig.edge2, measures: m.measures || null }
     list.push(line)
     lines.push(line)
   }
+  // size and volume are those of the FIRST placed copy of the part (equal parts have equal size and volume within the tolerance above)
+  if (withMeasures) return lines.map(({ path: p, name, count, measures }) => ({ path: p, name, count, ext: measures ? measures.ext : null, volume: measures ? measures.volume : null }))
   return lines.map(({ path: p, name, count }) => ({ path: p, name, count }))
 }
 
@@ -610,7 +751,39 @@ const CSV_SEPARATORS = [',', ';', '\t']
 export function bomCsv(lines, header, sep = ',') {
   const d = CSV_SEPARATORS.includes(sep) ? sep : ','
   const row = (cells) => cells.map((c) => csvField(c, d)).join(d) + '\r\n'
-  return row(header) + lines.map((l) => row([l.path, l.name, String(l.count)])).join('')
+  return row(header) + lines.map((l) => row([l.path, l.name, String(l.count), ...(l.extra || [])])).join('')
+}
+
+// A number for a CSV cell: at most 6 significant digits, no exponent, a decimal comma when `comma` (the German interface) else a point.
+export function csvNumber(v, comma = false) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return ''
+  const s = String(Number(v.toPrecision(6)))
+  const plain = /e/i.test(s) ? Number(s).toFixed(12).replace(/0+$/, '').replace(/\.$/, '') : s
+  return comma ? plain.replace('.', ',') : plain
+}
+
+// The optional columns after quantity: three edges of the smallest box round the part (longest first), the enclosed volume, and, only when a
+// density was chosen AND the unit comes from the file AND the mesh is closed, the mass in grams. Returns { header: [titles], lines: [{ ..., extra: [cells] }] }.
+// An empty cell means "not available" (open mesh: no volume, no mass; unit not from the file: no mass), never 0.
+// labels = { length, width, height, volume, mass, approx, assumed } (text of the interface language).
+// ctx = { unit: 'mm' etc., mode: planUnit mode, density: key | null, comma: boolean }.
+export function bomExtraColumns(lines, labels, ctx) {
+  const u = ctx.unit || ''
+  const fromFile = unitFromFile(ctx.mode)
+  const unitText = fromFile ? u : `${u}, ${labels.assumed}`
+  const withMass = !!ctx.density
+  const header = [`${labels.length} (${unitText})`, `${labels.width} (${unitText})`, `${labels.height} (${unitText})`, `${labels.volume} (${u}³, ${labels.approx}${fromFile ? '' : ', ' + labels.assumed})`]
+  if (withMass) header.push(`${labels.mass} (g, ${labels.approx})`)
+  const out = lines.map((l) => {
+    const ext = l.ext || [null, null, null]
+    const cells = [csvNumber(ext[0], ctx.comma), csvNumber(ext[1], ctx.comma), csvNumber(ext[2], ctx.comma), csvNumber(l.volume ?? NaN, ctx.comma)]
+    if (withMass) {
+      const g = l.volume == null ? null : weightGrams({ volume: l.volume, unit: ctx.unit, mode: ctx.mode, density: ctx.density })
+      cells.push(g == null ? '' : csvNumber(g, ctx.comma))
+    }
+    return { path: l.path, name: l.name, count: l.count, extra: cells }
+  })
+  return { header, lines: out }
 }
 
 /** The bytes to save: UTF-8 with a byte order mark, so that Excel reads umlauts right. */

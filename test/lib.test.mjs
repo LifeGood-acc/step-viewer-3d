@@ -450,7 +450,7 @@ test('the parts list button and its texts exist in both pages and both languages
     assert.ok(html.includes('id="b-bom-csv"') && html.includes('data-i18n="bom_csv"') && html.includes('data-i18n-title="bom_csv_tip"'), f)
   }
   const js = readFileSync(join(editor, 'viewer.js'), 'utf8')
-  assert.ok(js.includes("$('b-bom-csv').onclick") && js.includes('buildBom(rows, bomMeshes)'))
+  assert.ok(js.includes("$('b-bom-csv').onclick") && js.includes('buildBom(rows, bomMeshes, choice !== \'\')'))
   for (const k of ['bom_csv', 'bom_csv_tip', 'bom_col_path', 'bom_col_name', 'bom_col_count', 'bom_saved', 'bom_failed']) assert.ok(STRINGS.en[k] && STRINGS.de[k], k)
   assert.equal(makeT('de')('bom_saved', { n: 4 }), 'Stückliste gespeichert (4 Zeilen).')
 })
