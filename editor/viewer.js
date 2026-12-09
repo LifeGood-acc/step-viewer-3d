@@ -141,7 +141,7 @@ scene.add(helpers)
 // "Mesh over the surface": a line object per mesh, in the helpers (not in the model: exports and part numbers never see it)
 const meshOver = createMeshOverlay({ THREE, parent: helpers, getMeshes: () => parts.flatMap((p) => { const r = []; if (p.obj) p.obj.traverse((o) => o.isMesh && r.push(o)); return r }) })
 meshOver.install(scene)
-if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, viewFrame: () => viewFrame() }) // test tooling only
+if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, get exportCtx() { return exportCtx }, get smallFilter() { return smallFilter }, viewFrame: () => viewFrame() }) // test tooling only
 
 // A lost WebGL context (GPU reset, too many contexts) is recoverable: three.js re-uploads what it needs after restore.
 let glLost = false
@@ -927,6 +927,7 @@ const tree = createPartTree({
   selected: () => new Set(selectedIndices()),
   onVisible: (i, on) => {
     setVisible(rows[i].meshes, on)
+    if (smallFilter) smallFilter.paint() // a tick can show a part the size filter hid: the note counts again
     requestRender() // the view draws only on request
   },
   onSelect: (i, mode) => selectRow(i, false, mode),
@@ -949,7 +950,7 @@ function bomLinesNow() {
   return bomLines
 }
 const bomOpen = () => !!$('bom-card') && $('bom-card').open
-function startExtents() { // the size of every line, a few milliseconds at a time (about 0.3 ms per part measured; the page stays usable)
+function startExtents() { // the size of every line, a few milliseconds at a time (G-S1 spike, Node: 83 ms for 262 synthetic parts of about 1,900 triangles; real parts estimated)
   const gen = ++extGen
   const lines = bomLinesNow()
   let at = 0
@@ -1009,6 +1010,7 @@ function initBomUi() {
     sizes: () => (model ? sizesFromLines(bomLinesNow(), parts.length) : []),
     diagonal: () => diag,
     limitText: (v) => `${F.len(v)} ${unitInfo.short}`,
+    hiddenNow: () => parts.reduce((a, p) => a + (p.sizeHidden ? 1 : 0), 0),
     apply: (hidden) => {
       parts.forEach((p, k) => {
         p.sizeHidden = hidden.has(k)
@@ -1052,6 +1054,7 @@ function setVisible(indices, v, notify = true) {
 }
 function setAllVisible(fn) {
   parts.forEach((p, i) => setVisible([i], fn(p, i), false))
+  if (smallFilter) smallFilter.paint()
   invalidateExport() // once, not per part
   buildRowList()
   requestRender()
@@ -1993,7 +1996,7 @@ installErrorGuard(window, {
     else setMsg(t('unexpected_error', { why }), true)
   }
 })
-exportUi = initExportUi({
+const exportCtx = {
   t,
   openExport: () => chrome.openExport(), // the export is a dialog over the view
   fmtMB: F.mb,
@@ -2015,7 +2018,8 @@ exportUi = initExportUi({
   resize,
   requestRender,
   saveBytes
-})
+}
+exportUi = initExportUi(exportCtx)
 
 // ---------- tools: the working copy ----------
 // The Tools section (shared/tools-ui.js) changes the model that is on screen; this adapter tells it how this viewer holds its model.
