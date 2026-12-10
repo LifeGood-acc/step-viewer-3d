@@ -12,6 +12,7 @@ Release notes (short):
 
 Details:
 
+- The menu of the extra columns is marked as a choice of estimates (`data-src="estimate"`, `data-pick`), like the density list of the part card: the guide densities in its entries are estimates (found by the honesty check `dev/e2e-honesty.mjs`).
 - **Parts table and small-parts filter** (Parts tab): a fold-out table of the parts list (assembly, part, quantity, size) with a search over path and name, sorting by any column and *Select matches*; a click selects every part of a line in the tree and the view. Long lists draw only the rows in view (from 1,000 lines). A slider *Hide small parts* hides parts smaller than a share of the model's diagonal; it is a view aid: the parts list, the CSV and every export keep all parts, and the panel says so. *Show all* switches it off; ticking a hidden part shows it.
 - Stückliste als Tabelle und Filter für kleine Teile (Deutsch): aufklappbare Tabelle (Baugruppe, Teil, Anzahl, Größe) mit Suche, Sortierung und *Treffer wählen*; der Regler *Kleine Teile ausblenden* blendet nur in der Ansicht aus, Stückliste, CSV und Export behalten alle Teile.
 - **Part tree fix**: with the parts table open the part tree is never shorter than its tool strip, so the strip no longer runs over *Hide small parts* (shared `editor/shared/shell.css`: `.tree-wrap` min-height auto, the scrolling list contained at 120 px). `dev/e2e-bom-table.mjs` checks that the strip ends inside the tree and above the filter.

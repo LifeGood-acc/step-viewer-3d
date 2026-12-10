@@ -1370,6 +1370,8 @@ $('b-copy-details').onclick = () => {
 // "Save parts list (CSV)": assembly path, part name and quantity, equal parts counted together (see buildBom in lib.js). Orca's Save dialog asks where.
 { // the choice of extra columns: none (the old file), size and volume, or size, volume and mass with a guide density (nothing is assumed unless you pick it)
   const sel = $('b-bom-extra')
+  sel.dataset.src = 'estimate' // the guide densities in the entries are estimates (honesty rule R1), like the density list of the part card;
+  sel.dataset.pick = '1' // the choice itself is not an estimate, the mass in the saved file is (R2)
   const add = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; sel.append(o) }
   add('', t('bom_x_none'))
   add('size', t('bom_x_size'))
