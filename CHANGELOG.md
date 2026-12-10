@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.36.0
+
+Release notes (short):
+
+- **Parts list as CSV.** *Save parts list (CSV)* in the Details card saves assembly path, part name and quantity; equal parts are counted by their geometry and path, never by the name alone. Fields a spreadsheet could read as a formula are made safe.
+- **Optional columns.** A menu next to the CSV button adds length, width, height, volume (approximate) and, with a guide density you pick, the mass in grams. The default stays the three columns.
+- **Parts table and small-parts filter** (Parts tab, the same as in 3D Model Viewer 0.38.0). Search, sort and *Select matches*; long lists stay fast. *Hide small parts* hides small parts in the view only; the parts list, the CSV and every export keep all parts.
+- **Fixed:** with the parts table open, the part tree's tool strip no longer runs over *Hide small parts*.
+- No new permission, library or network access (`sandboxed-ui`, no capabilities); the bundled STEP reader is unchanged.
+
+Details:
 
 - **Parts table and small-parts filter** (Parts tab): a fold-out table of the parts list (assembly, part, quantity, size) with a search over path and name, sorting by any column and *Select matches*; a click selects every part of a line in the tree and the view. Long lists draw only the rows in view (from 1,000 lines). A slider *Hide small parts* hides parts smaller than a share of the model's diagonal; it is a view aid: the parts list, the CSV and every export keep all parts, and the panel says so. *Show all* switches it off; ticking a hidden part shows it.
 - Stückliste als Tabelle und Filter für kleine Teile (Deutsch): aufklappbare Tabelle (Baugruppe, Teil, Anzahl, Größe) mit Suche, Sortierung und *Treffer wählen*; der Regler *Kleine Teile ausblenden* blendet nur in der Ansicht aus, Stückliste, CSV und Export behalten alle Teile.
