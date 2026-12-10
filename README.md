@@ -14,10 +14,6 @@ STEP files hold exact surfaces (B-rep), not triangles. This plugin turns them in
 [occt-import-js](https://github.com/kovacsv/occt-import-js), a WebAssembly build of OpenCascade, and draws them with
 three.js. For STL, 3MF, GLB, PLY and OBJ files use the companion plugin **3D Model Viewer**.
 
-## STEP-Baugruppen ansehen
-
-Öffne eine STEP- oder STP-Datei in Orca, um Baugruppen und Einzelteile zu untersuchen. Wähle Teile im Baum aus, ändere ihre Farbe oder Sichtbarkeit und prüfe Maße, Einheiten oder einen Schnitt durch das Modell. Du kannst Ansichten und 3D-Kopien exportieren; die ursprüngliche STEP-Datei wird nicht verändert. Die Stückliste (Baugruppenpfad, Teilname, Anzahl) speicherst du mit „Stückliste speichern (CSV)“ als CSV-Datei für eine Tabellenkalkulation. Das Plugin verarbeitet die Datei offline und benötigt keine Berechtigungen.
-
 ## What you can do
 
 - **Look around**: drag to orbit, right-drag or Shift-drag to pan, scroll to zoom (towards the cursor). The **View** menu (or `R`)

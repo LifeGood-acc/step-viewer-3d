@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Public texts are English only: the German introduction of the README (*STEP-Baugruppen ansehen*) is removed, and the German lines of the changelog are in English now (German interface terms only quoted in italics). `dev/english-check.mjs` (run by `dev/privacy-check.sh` and `test/english-text.test.mjs`) finds German sentences in the README, the changelog, the docs, the manifest and the comments of the shipped code; the German interface itself is unchanged.
 - Developer tools only: the privacy check (`dev/privacy-check.sh`) lets branch names under the publisher's name through only in Git metadata (real ref names, and the merge lines of real merge commits with more than one parent), no longer in file contents, diffs, other lines of a commit message or a "Merge …" line of a commit that is not a merge; `test/privacy-rule.test.mjs` has counter-probes for this. No change for users.
 
 ## 0.36.0
@@ -18,12 +19,12 @@ Details:
 
 - The menu of the extra columns is marked as a choice of estimates (`data-src="estimate"`, `data-pick`), like the density list of the part card: the guide densities in its entries are estimates (found by the honesty check `dev/e2e-honesty.mjs`).
 - **Parts table and small-parts filter** (Parts tab): a fold-out table of the parts list (assembly, part, quantity, size) with a search over path and name, sorting by any column and *Select matches*; a click selects every part of a line in the tree and the view. Long lists draw only the rows in view (from 1,000 lines). A slider *Hide small parts* hides parts smaller than a share of the model's diagonal; it is a view aid: the parts list, the CSV and every export keep all parts, and the panel says so. *Show all* switches it off; ticking a hidden part shows it.
-- Stückliste als Tabelle und Filter für kleine Teile (Deutsch): aufklappbare Tabelle (Baugruppe, Teil, Anzahl, Größe) mit Suche, Sortierung und *Treffer wählen*; der Regler *Kleine Teile ausblenden* blendet nur in der Ansicht aus, Stückliste, CSV und Export behalten alle Teile.
+- Parts table and small-parts filter in the German interface: the fold-out table (assembly, part, quantity, size) with search, sorting and *Treffer wählen* (*Select matches*); the slider *Kleine Teile ausblenden* (*Hide small parts*) hides parts in the view only, the parts list, the CSV and every export keep all parts.
 - **Part tree fix**: with the parts table open the part tree is never shorter than its tool strip, so the strip no longer runs over *Hide small parts* (shared `editor/shared/shell.css`: `.tree-wrap` min-height auto, the scrolling list contained at 120 px). `dev/e2e-bom-table.mjs` checks that the strip ends inside the tree and above the filter.
-- Bauteilbaum (Deutsch): mit offener Stückliste ist der Baum nie kürzer als seine Symbolspalte; die Symbole liegen nicht mehr über dem Regler *Kleine Teile ausblenden*.
+- Part tree in the German interface: with the parts table open the tree is never shorter than its tool strip; the symbols no longer lie over the slider *Kleine Teile ausblenden* (*Hide small parts*).
 - **Parts list as CSV**: *Save parts list (CSV)* in the Details card saves assembly path, part name and quantity (UTF-8 with byte order mark, CRLF, semicolon in the German interface, comma in English). Equal parts are counted by part name, face, triangle and vertex counts, motion-invariant surface area and edge sums, and the assembly path; never by the display name alone. Text fields that a spreadsheet could read as a formula get a leading apostrophe. Tests are in `test/lib.test.mjs` and `dev/e2e-bom.mjs`. No new permission, library or network access; the existing views and imports are unchanged.
 - **Parts list, optional columns**: a menu next to *Save parts list (CSV)* adds, after the quantity, length, width, height (smallest box round the part, longest first), the volume (triangle mesh, an approximation) and, with a guide density you pick, the mass in grams (only with a unit read from the file). Empty cell = not available. Default unchanged: the three columns. Tests: `test/bom-measures.test.mjs`.
-- Liste der Teile als CSV (Deutsch): *Stückliste speichern (CSV)* speichert Baugruppenpfad, Teilname und Anzahl; Trennzeichen Semikolon in der deutschen Oberfläche, Komma in der englischen; Texte, die eine Tabellenkalkulation als Formel lesen würde, bekommen ein vorangestelltes Apostroph.
+- Parts list as CSV in the German interface: *Stückliste speichern (CSV)* (*Save parts list (CSV)*) saves assembly path, part name and quantity; the separator is a semicolon in the German interface and a comma in the English one; text that a spreadsheet would read as a formula gets a leading apostrophe.
 
 ## 0.35.1
 
@@ -48,7 +49,7 @@ Details:
 - **Labels as words.** The small headings (section heads, *Advanced*, menu headings, the sub-headings of the tools) are no longer in capitals with letter spacing: 12 px, muted, bold.
 - **Colour values only as tokens.** Every colour value of the shell stands once in the `:root` block (error, hint/estimate, the red of the confirm button, the shadow of menus, the labels in the view, the check pattern of *Transparent*); the dark theme only swaps tokens (`tokens.test.mjs` fails on any hex or `rgba()` value elsewhere and checks the contrast of the hint colour).
 - **Reduce motion.** The loading bar moves by `transform` instead of `left` and stands still, half filled, with "reduce motion"; the fold arrow of the sections does not turn then. (The viewer has no camera animation, so there is nothing to switch off there; the turntable only runs on request.)
-- **"Diagonal" instead of "Schräg"** (German): the button and the entry of the View menu.
+- **"Diagonal"** instead of *Schräg* (German interface): the button and the entry of the View menu.
 - **The plugin's own mark in the empty view only** (the tile of its icon, small, in the plugin's colour); never in a card, never as the colour of a button.
 - **Card Files:** the format and the size, the unit and the mesh quality each have a line of their own (no dots between them).
 - Disabled buttons are shown by ink, fill and cursor, not by dimming alone.
@@ -108,7 +109,7 @@ Details:
 ## 0.29.0
 
 - **The names say what they do** (findings 8, 9, 19 of the independent UX review). German: *Ansicht* is now **Blick** (the menu's heading was already "Blick von"), so it is no longer a second word for *Darstellung*; English keeps *View* and *Appearance*. Its sentence reads "Jeder Blick zeigt das ganze Modell."
-- **Surface | Mesh is one switch with both words**, the active one blue (it was one button "Fläche ⇄" that named the state and the action at once). A click on the half that is on does nothing; the key W still switches; point clouds, splats and G-code still have no such switch.
+- **Surface | Mesh is one switch with both words**, the active one blue (it was one button *Fläche ⇄* (*Surface ⇄*) that named the state and the action at once). A click on the half that is on does nothing; the key W still switches; point clouds, splats and G-code still have no such switch.
 
 ## 0.28.0
 
