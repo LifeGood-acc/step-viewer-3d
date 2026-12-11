@@ -89,7 +89,7 @@ stays fresh; it also lets the panel show the size first.)
 Options: *Only visible parts* leaves out what you hid in the assembly list; *Up in the copy* turns the model so that +Y (glTF), +Z
 (CAD, printing) or the file's own axes are up (the default is the format's convention: Y for GLB, Z for STL and 3MF, unchanged
 for OBJ and PLY). The panel names what each format loses before you save, and shows the **size of the copy against Orca's limits**:
-under 50 MiB Orca can open the copy in a tab; between 50 and 64 MiB it can save it but not open it in a tab (drop it into the viewer
+up to 64 MiB Orca can open a binary copy (GLB, STL, 3MF, PLY) in a tab, and an OBJ copy up to 50 MiB; an OBJ between 50 and 64 MiB can be saved but not opened in a tab (drop it into the viewer
 instead); above 64 MiB the Save dialog refuses it, so make the model smaller first (for example a coarser quality).
 The triangles are the converter's mesh at the quality you chose, so a finer quality gives a finer copy. The STEP file itself is never rewritten.
 
@@ -100,7 +100,7 @@ nothing is saved by a tool. **Export** then writes the working copy, so Edit and
 undoes everything. After a tool the panel shows the size and triangle numbers before and after (and, for the ones that change the
 shape, two small pictures). A 3MF that is written afresh contains no slicer data (painted colors, profiles, plates); a copy as 3MF is written afresh from the triangles (the formats are written, not read here).
 
-- **Compress under a size** (format **GLB, compressed** in the export dialog): the main way to make a file under Orca's 50 MiB. Choose the target size (default 45 MiB) and the precision. Vertices are merged and reordered, positions, normals and colors are stored with fewer bits, and the data is packed with meshopt (`EXT_meshopt_compression`, which the 3D Model Viewer and Orca open). A converted STEP model has no textures. The panel reports *target reached* or *not reachable* with suggestions. It runs in a worker with a progress display and a Cancel button, so the page stays usable. 
+- **Compress under a size** (format **GLB, compressed** in the export dialog): the main way to make a file small enough for Orca to open in a tab. Choose the target size (default 45 MiB) and the precision. Vertices are merged and reordered, positions, normals and colors are stored with fewer bits, and the data is packed with meshopt (`EXT_meshopt_compression`, which the 3D Model Viewer and Orca open). A converted STEP model has no textures. The panel reports *target reached* or *not reachable* with suggestions. It runs in a worker with a progress display and a Cancel button, so the page stays usable. 
 - **Transform**: **unit** (convert keeps the real size, *Set as* only says what the numbers mean for a file without a unit), **origin** (center, center on floor, put on floor, corner at 0), **scale**, **rotate** in 90° steps about X, Y or Z, **mirror**, and **make "Up is" part of the model**.
 - **Parts**: not offered here: the parts are the leaves of the assembly tree, so hide what you do not need and export only the visible parts.
 - **Mesh**: **decimate** to a share of the triangles (detail: careful, normal, reach the target; optionally keep borders) with before and after pictures, and **check mesh** (holes, non-manifold edges, inconsistent orientation, degenerate triangles, separate pieces, volume of a closed mesh). The check only counts; it does not repair.
