@@ -90,7 +90,7 @@ Options: *Only visible parts* leaves out what you hid in the assembly list; *Up 
 (CAD, printing) or the file's own axes are up (the default is the format's convention: Y for GLB, Z for STL and 3MF, unchanged
 for OBJ and PLY). The panel names what each format loses before you save, and shows the **size of the copy against Orca's limits**:
 up to 50 MiB Orca can open a copy in a tab, whatever the format (GLB, STL, 3MF, PLY, OBJ; measured in the Orca window: a binary STL of 45 MB opens, one of 54.9 MB is refused); a copy between 50 and 64 MiB can be saved but not opened in a tab (drop it into the viewer or
-choose *Open file …* instead); above 64 MiB the Save dialog refuses it, so make the model smaller first (for example a coarser quality).
+choose *Open another file…* instead); above 64 MiB the Save dialog refuses it, so make the model smaller first (for example a coarser quality).
 The triangles are the converter's mesh at the quality you chose, so a finer quality gives a finer copy. The STEP file itself is never rewritten.
 
 ## Edit: change the working copy
