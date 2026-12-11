@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.36.3
+
+Release notes: `RELEASE-NOTES-0.36.3.md`.
+
+- **Export size verdict corrected:** Orca opens a copy in a tab only up to 50 MiB, whatever the format (binary or text); between 50 and 64 MiB a copy can be saved but not opened in a tab (drop it into the viewer or choose *Open another file…*), and over 64 MiB the Save dialog refuses it. This corrects the statement in 0.38.2 and 0.36.2 that binary copies open in a tab up to 64 MiB. Measured in the Orca window (1.4.305): a binary STL of 54.9 MB is refused with "File too large: 54.9MB exceeds 50MB limit", one of 45 MB opens. The 64 MiB limit applies to the Save dialog only. README updated.
+- Same permissions: `sandboxed-ui`, no capabilities, no network, no `eval`.
+
+## 0.36.2
+
+Release notes: `RELEASE-NOTES-0.36.2.md`.
+
+- **Cut-off STEP files are named:** a file that does not end with `END-ISO-10303-21;` is still shown when the converter can read it, with a warning that it is probably incomplete; only when the converter fails does the error say the file is probably incomplete (still being written or cut off) or damaged, in English and German, instead of the general "not a valid STEP file" message.
+- **Export size verdict:** a copy in a binary format is said to open in a tab up to 64 MiB, a text copy (OBJ) up to 50 MiB (shared export code). The limits are taken from Orca's source, not measured in the window. STEP input stays at 50 MB because STEP is text.
+- Developer tools only: `dev/browser.mjs` finds the headless shell of Playwright for all dev scripts and refuses Google Chrome and any `.app` bundle; a repo test compares every file in `editor/shared` with the shared source when it is next to the repo (skipped without it).
+- Tests: the glb-compress round trip tests are no longer skipped; they load the glTF loader and the meshopt decoder from the pinned `three` dependency in `node_modules` (after `npm ci`), nothing is copied into the repo.
+
 ## 0.36.1
 
 Release notes: `RELEASE-NOTES-0.36.1.md`.

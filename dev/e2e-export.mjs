@@ -2,12 +2,13 @@
 // End-to-end test of "Export a copy" in headless Chrome (through the harness, which stands in for Orca's Save dialog): opens the
 // sample STEP file, makes a copy in every format, saves it (the stand-in keeps the bytes), and, when the sibling 3D Model Viewer
 // folder is there (../model-viewer-3d), opens each copy in that viewer to compare what it shows with what this viewer showed.
-//   node dev/e2e-export.mjs [keep]        needs Google Chrome (or set CHROME) and python3
+//   node dev/e2e-export.mjs [keep]        needs the headless shell of Playwright (or set CHROME) and python3
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { browserPath } from './browser.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const sample = join(here, '..', 'samples', 'assembly.step')
@@ -22,7 +23,7 @@ const port2 = 8800 + rnd
 const chromePort = 9200 + rnd
 const server = spawn('python3', [join(here, 'harness_server.py'), String(port)], { stdio: 'ignore' })
 const server2 = existsSync(modelHarness) ? spawn('python3', [modelHarness, String(port2)], { stdio: 'ignore' }) : null
-const chrome = spawn(process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
+const chrome = spawn(browserPath(), [
   '--headless=new', `--remote-debugging-port=${chromePort}`, '--use-angle=metal', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run',
   `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'
 ], { stdio: 'ignore' })
