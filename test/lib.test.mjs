@@ -468,3 +468,9 @@ test('the parts list button and its texts exist in both pages and both languages
   for (const k of ['bom_csv', 'bom_csv_tip', 'bom_col_path', 'bom_col_name', 'bom_col_count', 'bom_saved', 'bom_failed']) assert.ok(STRINGS.en[k] && STRINGS.de[k], k)
   assert.equal(makeT('de')('bom_saved', { n: 4 }), 'Stückliste gespeichert (4 Zeilen).')
 })
+
+test('messages name only buttons that exist: the open button is "Open another file…" / "Andere Datei öffnen …"', () => {
+  const src = readFileSync(new URL('../editor/lib.js', import.meta.url), 'utf8')
+  assert.ok(src.includes("open_file: 'Open another file…'") && src.includes("open_file: 'Andere Datei öffnen …'"))
+  assert.doesNotMatch(src, /Open file …|use Open file|oder Datei öffnen …/)
+})
