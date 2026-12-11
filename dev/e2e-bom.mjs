@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 // End-to-end test of "Save parts list (CSV)": loads the sample assembly in headless Chrome through the plugin's harness, clicks the real
 // button, and checks the file that is saved: name, byte order mark, header, number of lines and quantities against the parts the list shows.
-//   CHROME="/path/to/chrome" node dev/e2e-bom.mjs        (the browser comes from CHROME only; there is no default)
+//   node dev/e2e-bom.mjs        (the browser is the headless shell of Playwright, see dev/browser.mjs; CHROME may name another headless binary)
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { browserPath } from './browser.mjs'
 
-const CHROME = process.env.CHROME
-if (!CHROME || !existsSync(CHROME)) {
-  console.error(CHROME ? `CHROME points to a file that does not exist: ${CHROME}` : 'CHROME is not set. Start it like this:  CHROME="/path/to/chrome" node dev/e2e-bom.mjs')
+let CHROME
+try { CHROME = browserPath() } catch (e) {
+  console.error(e.message)
   process.exit(1)
 }
 const here = dirname(fileURLToPath(import.meta.url))
