@@ -387,6 +387,7 @@ function startRead() {
     if (job !== me) return
     stopJob()
     showBusy(false)
+    if (msg.type === 'error' && rec0.incomplete) return reject(t('step_incomplete', { size: F.mb(bytes.byteLength) }))
     if (msg.type === 'error') return reject(t('cannot_read', { size: F.mb(bytes.byteLength), why: msg.message === CONVERTER_FAILED ? t('converter_failed') : msg.message }))
     buildModel({ ...msg, quality: qualityAtStart }, unit, bytes.byteLength, rec0)
   }
@@ -540,7 +541,7 @@ function buildModel(msg, unit, fileBytes, rec) {
   applyMaterials() // keeps "Color by part" and the shading after a re-read
   applyEdges() // and the edges, made again for the new parts
   updateClip()
-  lastStats = { quality: msg.quality || state.quality, readMs: msg.ms, buildMs: performance.now() - t0, wasmMB: msg.wasmMB, fileBytes, name: rec.name, source: rec.source }
+  lastStats = { quality: msg.quality || state.quality, readMs: msg.ms, buildMs: performance.now() - t0, wasmMB: msg.wasmMB, fileBytes, name: rec.name, source: rec.source, incomplete: !!rec.incomplete }
   buildStats()
   buildRowList()
   bomModelChanged()
@@ -821,6 +822,7 @@ function buildStats() {
   $('stats-adv').hidden = $('stats-more').children.length === 0
   const warn = []
   if (tris > WARN_TRIS) warn.push(t('warn_big_mesh', { n: F.int(tris) }))
+  if (lastStats && lastStats.incomplete) warn.push(t('step_incomplete_warn'))
   const w = $('warn')
   w.hidden = warn.length === 0
   w.replaceChildren(...warn.map((text) => Object.assign(document.createElement('div'), { textContent: text })))
@@ -1796,9 +1798,8 @@ function acceptBytes(bytes, inc, seqArg) {
   if (!bytes) return reject(t('not_step'))
   if (bytes.byteLength === 0) return reject(t('empty'))
   if (!looksLikeStep(bytes)) return reject(t('not_step'))
-  if (!stepIsComplete(bytes)) return reject(t('step_incomplete', { size: F.mb(bytes.byteLength) }))
   if (model && !prevCurrent && inc.source !== 'editor') prevCurrent = current // the model on screen keeps its record until the new one is up
-  current = { bytes, seq, name: inc.name, source: inc.source, confirmed: false, fineConfirmed: false }
+  current = { bytes, seq, name: inc.name, source: inc.source, confirmed: false, fineConfirmed: false, incomplete: !stepIsComplete(bytes) } // a file without its END line is read anyway: a warning if that works, the reason if it does not
   gateOrRead()
 }
 

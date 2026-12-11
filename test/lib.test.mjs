@@ -149,7 +149,9 @@ test('a STEP file cut off before END-ISO-10303-21 is reported as incomplete (en/
   const en = makeT('en'), de = makeT('de')
   assert.match(en('step_incomplete', { size: '2 MB' }), /incomplete.*damaged/)
   assert.match(de('step_incomplete', { size: '2 MB' }), /unvollständig.*beschädigt/)
-  assert.ok(readFileSync(join(root, 'editor', 'viewer.js'), 'utf8').includes("if (!stepIsComplete(bytes)) return reject(t('step_incomplete'"))
+  assert.match(en('step_incomplete_warn'), /END-ISO-10303-21/)
+  assert.match(de('step_incomplete_warn'), /END-ISO-10303-21/)
+  assert.match(en('step_incomplete', { size: '2 MB' }), /could not be read/) // the hard message only when the converter fails
 })
 
 test('the sample STEP file is a STEP file with a length unit', () => {
