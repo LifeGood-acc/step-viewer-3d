@@ -6,7 +6,7 @@ Open a STEP CAD file (`.step`, `.stp`) in Orca's editor tab and look at it: asse
 visibility, surface or mesh, mesh quality, and size and unit read from the file. The CAD kernel runs **in a background worker,
 offline, with no permissions**.
 
-![A small assembly: the part tree on the left, the cards of the selected part on the right](docs/images/parts-light.png)
+![STEP Viewer 3D: a small four-part STEP assembly with a colored part tree on the left and the selected part's information, dimensions in millimeters, volume and weight estimate on the right](docs/images/cover.png)
 
 ![Four color-coded assembly components with matching swatches in the part tree](docs/images/part-colors.png)
 
@@ -15,6 +15,8 @@ STEP files hold exact surfaces (B-rep), not triangles. This plugin turns them in
 three.js. For STL, 3MF, GLB, PLY and OBJ files use the companion plugin **3D Model Viewer**.
 
 ## What you can do
+
+![A small assembly: the part tree on the left, the cards of the selected part on the right](docs/images/parts-light.png)
 
 - **Look around**: drag to orbit, right-drag or Shift-drag to pan, scroll to zoom (towards the cursor). The **View** menu (or `R`)
   shows everything again. **Surface | Mesh** (`W`), grid (`G`), axes, bounding box, **mesh over the surface** (Appearance > Advanced), backfaces.
