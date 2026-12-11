@@ -10,27 +10,20 @@ import { MeshoptEncoder } from '../editor/vendor/meshopt/meshopt_encoder.js'
 const vendor = new URL('../editor/vendor/three.module.js', import.meta.url).href
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) { if (s === 'three') return { url: ${JSON.stringify(vendor)}, shortCircuit: true }; return next(s, c) }`))
 const THREE = await import(vendor)
-// The STEP viewer does not ship a glTF loader (and nothing foreign is copied in for a test). The round trip tests load the
-// loader of a sibling checkout of the 3D Model Viewer (same three.js release, MIT, see its THIRD_PARTY_NOTICES) when there
-// is one next to this repo (or at MODEL_VIEWER_DIR); without it they are skipped.
+// The STEP viewer does not ship a glTF loader. The round trip tests use the one in node_modules (three and meshoptimizer are
+// pinned dependencies of this repo, MIT, nothing is copied into it); without `npm ci` they are skipped.
 import { existsSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
-const mvDir = process.env.MODEL_VIEWER_DIR || new URL('../../model-viewer-3d/', import.meta.url).pathname
+import { fileURLToPath, pathToFileURL } from 'node:url'
+const nm = fileURLToPath(new URL('../node_modules/', import.meta.url))
 let GLTFLoader = null
 let MeshoptDecoder = null
-try {
-  if (existsSync(mvDir + '/editor/vendor/three.module.js')) {
-    const here = JSON.parse((await import('node:fs')).readFileSync(new URL('../dev/vendor.json', import.meta.url), 'utf8')).packages.find((p) => p.name === 'three').version
-    const there = JSON.parse((await import('node:fs')).readFileSync(mvDir + '/dev/vendor.json', 'utf8')).packages.find((p) => p.name === 'three').version
-    if (here === there) {
-      ;({ GLTFLoader } = await import(pathToFileURL(mvDir + '/editor/vendor/addons/loaders/GLTFLoader.js').href))
-      ;({ MeshoptDecoder } = await import(pathToFileURL(mvDir + '/editor/vendor/addons/libs/meshopt_decoder.module.js').href))
-    }
-  }
-} catch {
-  // no loader here
+const loaderFile = nm + 'three/examples/jsm/loaders/GLTFLoader.js'
+const decoderFile = nm + 'three/examples/jsm/libs/meshopt_decoder.module.js'
+if (existsSync(loaderFile) && existsSync(decoderFile)) {
+  ;({ GLTFLoader } = await import(pathToFileURL(loaderFile).href))
+  ;({ MeshoptDecoder } = await import(pathToFileURL(decoderFile).href))
 }
-const roundTrip = { skip: !GLTFLoader && 'needs a sibling checkout of the 3D Model Viewer (same three.js release) or MODEL_VIEWER_DIR' }
+const roundTrip = { skip: !GLTFLoader && 'needs node_modules (npm ci): three and meshoptimizer' }
 await MeshoptEncoder.ready
 
 // a UV-less sphere with normals and colors, as writeGLB gets it from the viewers (shared vertices)
