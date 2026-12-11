@@ -9,7 +9,7 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "docs/images/cover.png",
-    "alt": "A small CAD assembly with one part selected. Toolbar on top, part tree on the left, cards of the selected part on the right"
+    "alt": "STEP Viewer 3D: a small CAD assembly in part colors under studio lighting, one part selected, part tree on the left and part cards on the right"
   },
   "screenshots": [
     {
