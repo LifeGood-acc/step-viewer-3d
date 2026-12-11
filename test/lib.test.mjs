@@ -7,7 +7,7 @@ import { KEYMAP, VIEW_NAMES } from '../editor/shared/keymap.js'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { summarizeParts, fitDistance, STRINGS, makeT, makeFormat, niceStep, partHue, pickLocale, detectStepUnit, planUnit, buildRows, converterParams, QUALITY, memoryEstimateGB, WARN_BYTES, looksLikeStep, isStartText, extOf, pickFile, SUPPORTED_EXT, HARD_MAX_BYTES, stateLine, presetDirection, PRESETS, clipPlane, fileAxisToView, measureInfo, meshSignature, buildBom, csvField, csvSeparator, bomCsv, csvBytes, bomFileName } from '../editor/lib.js'
+import { summarizeParts, fitDistance, STRINGS, makeT, makeFormat, niceStep, partHue, pickLocale, detectStepUnit, planUnit, buildRows, converterParams, QUALITY, memoryEstimateGB, WARN_BYTES, looksLikeStep, stepIsComplete, isStartText, extOf, pickFile, SUPPORTED_EXT, HARD_MAX_BYTES, stateLine, presetDirection, PRESETS, clipPlane, fileAxisToView, measureInfo, meshSignature, buildBom, csvField, csvSeparator, bomCsv, csvBytes, bomFileName } from '../editor/lib.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -138,6 +138,18 @@ test('STEP header check', () => {
   assert.ok(looksLikeStep(enc.encode('  \n ISO-10303-21;')))
   assert.ok(!looksLikeStep(enc.encode('solid cube\nfacet normal')))
   assert.ok(!looksLikeStep(new Uint8Array(0)))
+})
+
+test('a STEP file cut off before END-ISO-10303-21 is reported as incomplete (en/de), a whole one is not', () => {
+  const whole = readFileSync(join(root, 'samples', 'assembly.step'))
+  assert.ok(stepIsComplete(new Uint8Array(whole)))
+  assert.ok(stepIsComplete(enc.encode('ISO-10303-21;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n\n\n')))
+  assert.ok(!stepIsComplete(new Uint8Array(whole.subarray(0, Math.floor(whole.length / 2)))))
+  assert.ok(!stepIsComplete(enc.encode('ISO-10303-21;\nHEADER;')))
+  const en = makeT('en'), de = makeT('de')
+  assert.match(en('step_incomplete', { size: '2 MB' }), /incomplete.*damaged/)
+  assert.match(de('step_incomplete', { size: '2 MB' }), /unvollständig.*beschädigt/)
+  assert.ok(readFileSync(join(root, 'editor', 'viewer.js'), 'utf8').includes("if (!stepIsComplete(bytes)) return reject(t('step_incomplete'"))
 })
 
 test('the sample STEP file is a STEP file with a length unit', () => {

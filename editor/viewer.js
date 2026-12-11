@@ -34,7 +34,7 @@ import { installMeasureInteraction } from './shared/measure-wire.js'
 import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
-import { fitDistance, summarizeParts, buildRows, buildBom, meshSignature, meshMeasures, meshExtent, bomExtraColumns, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
+import { fitDistance, summarizeParts, buildRows, buildBom, meshSignature, meshMeasures, meshExtent, bomExtraColumns, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, stepIsComplete, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
 
 const $ = (id) => document.getElementById(id)
 const CONVERTER_FAILED = 'converter_failed' // the code the worker sends; the page says it in the person's language
@@ -1796,6 +1796,7 @@ function acceptBytes(bytes, inc, seqArg) {
   if (!bytes) return reject(t('not_step'))
   if (bytes.byteLength === 0) return reject(t('empty'))
   if (!looksLikeStep(bytes)) return reject(t('not_step'))
+  if (!stepIsComplete(bytes)) return reject(t('step_incomplete', { size: F.mb(bytes.byteLength) }))
   if (model && !prevCurrent && inc.source !== 'editor') prevCurrent = current // the model on screen keeps its record until the new one is up
   current = { bytes, seq, name: inc.name, source: inc.source, confirmed: false, fineConfirmed: false }
   gateOrRead()
