@@ -47,7 +47,7 @@ three.js. For STL, 3MF, GLB, PLY and OBJ files use the companion plugin **3D Mod
 
 You do not need a file in the workspace. Three ways to get an empty viewer that takes a STEP file:
 
-- **Sidebar panel "STEP"** (right sidebar): always available, shows the start page.
+- **Sidebar panel "STEP Viewer"** (right sidebar): always available, shows the start page.
 - **New file → "STEP Viewer (drop a model)"** (the + menu of the tab bar or the command palette): opens a tab with the start page.
 - Any open viewer tab: **Open** in the toolbar (from 1300 px) or in the *Files* card, or just drop a file onto the view.
 
@@ -213,7 +213,7 @@ Released versions are the Git tags `v<version>` of [https://github.com/LifeGood-
 
 In Orca open **Settings → Plugins**, find **STEP Viewer 3D**, check what it can access (nothing), install and enable it.
 Then click a `.step` or `.stp` file in the file tree. STEP is a text format, and Orca opens such files in this viewer by default;
-the **Source / 3D** toggle on the editor tab switches to the raw text.
+the view toggle on the editor tab (**STEP Viewer** / **Source**) switches to the raw text.
 
 ## Privacy and safety
 

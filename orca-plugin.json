@@ -59,7 +59,7 @@
     "customEditors": [
       {
         "id": "viewer",
-        "title": "3D",
+        "title": "STEP Viewer",
         "extensions": [
           ".step",
           ".stp",
@@ -74,7 +74,7 @@
     "panels": [
       {
         "id": "viewer",
-        "title": "STEP",
+        "title": "STEP Viewer",
         "icon": "package",
         "entry": "editor/panel.html"
       }
