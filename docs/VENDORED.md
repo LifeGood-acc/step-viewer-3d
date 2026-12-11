@@ -1,6 +1,6 @@
 # Vendored third-party files
 
-Every file below `editor/vendor/` (and, for the STEP Viewer, the files in `licenses/`) is a third-party file that this project does **not** write. Each one is a copy of a file in a pinned npm package, except where a note says otherwise. This page lists, for every such file, where it comes from, its version, its license, its size and its SHA-256, and how to verify and rebuild it. Sizes and SHA-256 values were measured on the files of this folder (version 0.36.0) and agree with `dev/vendor.json`.
+Every file below `editor/vendor/` (and, for the STEP Viewer, the files in `licenses/`) is a third-party file that this project does **not** write. Each one is a copy of a file in a pinned npm package, except where a note says otherwise. This page lists, for every such file, where it comes from, its version, its license, its size and its SHA-256, and how to verify and rebuild it. Sizes and SHA-256 values were measured on the files of this folder (version 0.36.1) and agree with `dev/vendor.json`.
 
 ## Verify and rebuild
 
