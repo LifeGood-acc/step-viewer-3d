@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="174" viewBox="0 0 1000 174" role="img" aria-labelledby="title">
+<title id="title">Open a STEP file, inspect the assembly, measure and export a parts list.</title>
+<rect width="1000" height="174" rx="16" fill="#101b2c"/>
+<rect x="14.00" y="14" width="229.50" height="146" rx="12" fill="#13283e" stroke="#29465e"/>
+<g transform="translate(102.75 27) scale(.82)" fill="none" stroke="#7dd3e7" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5h20l12 12v37H18z M38 5v13h12"/><path d="M25 29h18M25 37h18M25 45h12"/></g>
+<text x="128.75" y="106" text-anchor="middle" font-family="Arial,sans-serif" font-size="19" font-weight="700" fill="#f2f7fb">Open STEP</text>
+<text x="128.75" y="132" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#bdcddc">STEP / STP</text>
+<path d="M246.50 87h12m-5-5 5 5-5 5" fill="none" stroke="#7dd3e7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="261.50" y="14" width="229.50" height="146" rx="12" fill="#13283e" stroke="#29465e"/>
+<g transform="translate(350.25 27) scale(.82)" fill="none" stroke="#7dd3e7" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="10" width="13" height="13" rx="2"/><rect x="43" y="10" width="13" height="13" rx="2"/><rect x="25" y="41" width="13" height="13" rx="2"/><path d="M15 23v9h34v-9M32 32v9"/></g>
+<text x="376.25" y="106" text-anchor="middle" font-family="Arial,sans-serif" font-size="19" font-weight="700" fill="#f2f7fb">Inspect assembly</text>
+<text x="376.25" y="132" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#bdcddc">Parts · section</text>
+<path d="M494.00 87h12m-5-5 5 5-5 5" fill="none" stroke="#7dd3e7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="509.00" y="14" width="229.50" height="146" rx="12" fill="#13283e" stroke="#29465e"/>
+<g transform="translate(597.75 27) scale(.82)" fill="none" stroke="#7dd3e7" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 39 39 8l17 17-31 31z M16 31l7 7m1-15 7 7m1-15 7 7m1-15 7 7"/></g>
+<text x="623.75" y="106" text-anchor="middle" font-family="Arial,sans-serif" font-size="19" font-weight="700" fill="#f2f7fb">Measure</text>
+<text x="623.75" y="132" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#bdcddc">Dimensions</text>
+<path d="M741.50 87h12m-5-5 5 5-5 5" fill="none" stroke="#7dd3e7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="756.50" y="14" width="229.50" height="146" rx="12" fill="#13283e" stroke="#29465e"/>
+<g transform="translate(845.25 27) scale(.82)" fill="none" stroke="#7dd3e7" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="11" width="46" height="42" rx="4"/><path d="M9 22h46M9 33h46M9 44h46M30 11v42"/></g>
+<text x="871.25" y="106" text-anchor="middle" font-family="Arial,sans-serif" font-size="19" font-weight="700" fill="#f2f7fb">Export parts list</text>
+<text x="871.25" y="132" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#bdcddc">CSV</text>
+</svg>

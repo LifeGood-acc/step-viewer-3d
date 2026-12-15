@@ -1,5 +1,7 @@
 # STEP Viewer 3D for Orca
 
+English · [Deutsch](README.de.md)
+
 <img src="assets/icon.png" width="96" height="96" alt="STEP Viewer 3D logo, a white block with a round bore on an orange tile">
 
 Open a STEP CAD file (`.step`, `.stp`) in Orca's editor tab and look at it: assemblies and parts as a list with color and
@@ -12,7 +14,19 @@ offline, with no permissions**.
 
 STEP files hold exact surfaces (B-rep), not triangles. This plugin turns them into triangles with
 [occt-import-js](https://github.com/kovacsv/occt-import-js), a WebAssembly build of OpenCascade, and draws them with
-three.js. For STL, 3MF, GLB, PLY and OBJ files use the companion plugin **3D Model Viewer**.
+three.js. For STL, 3MF, GLB, PLY and OBJ files use the companion plugin [**3D Model Viewer**](https://github.com/LifeGood-acc/model-viewer-3d).
+
+## Quick start
+
+1. In Orca, open **Settings → Plugins** and install and enable **STEP Viewer 3D**.
+2. Open a `.step` or `.stp` file, or drop one into the STEP Viewer panel.
+3. Select parts, inspect dimensions and sections, or export a mesh copy. The STEP original is not modified.
+
+Use [3D Modeler Precise](https://github.com/LifeGood-acc/3d-modeler-precise) when you need to create and export parametric CAD parts, rather than view an existing STEP file.
+
+[Features](#what-you-can-do) · [Export](#export) · [Limits](#limits-you-should-know) · [Installation](#install)
+
+![Open a STEP file, inspect the assembly, measure and export a parts list.](docs/images/workflow.svg)
 
 ## What you can do
 
@@ -107,7 +121,7 @@ shape, two small pictures). A 3MF that is written afresh contains no slicer data
 - **Parts**: not offered here: the parts are the leaves of the assembly tree, so hide what you do not need and export only the visible parts.
 - **Mesh**: **decimate** to a share of the triangles (detail: careful, normal, reach the target; optionally keep borders) with before and after pictures, and **check mesh** (holes, non-manifold edges, inconsistent orientation, degenerate triangles, separate pieces, volume of a closed mesh). The check only counts; it does not repair.
 
-The compressor, the mesh tools and the measuring are the same code as in the companion plugin **3D Model Viewer**; its README has the measured figures for large files (made with its own test scripts, which this repository does not contain). No such measurement was made with STEP models.
+The compressor, the mesh tools and the measuring are the same code as in the companion plugin [**3D Model Viewer**](https://github.com/LifeGood-acc/model-viewer-3d); its README has the measured figures for large files (made with its own test scripts, which this repository does not contain). No such measurement was made with STEP models.
 
 ## Looking closer (0.7.0)
 
@@ -117,7 +131,7 @@ Open **Section**, choose **X**, **Y** or **Z**, and move **Position** to inspect
 
 - **Shading**: original, solid gray, normals, **X-ray**, **matcap**, **flat** and **vertex colors** (per-face colors of the STEP file).
 - **Measure** has four ways (the *Measure* button or `M`): distance, **angle** (three points), **circle diameter** (three points on the rim of a hole) and **edge length**: a CAD edge (where two faces of the part meet), a straight edge measured end to end; a curved edge gives the piece between two mesh points, a chord. Results are in the model's unit.
-- **Measure+** (0.22.0): measurements stay. Each has a label on its line (value, name), the *Measurements* tab (it appears with the first one) lists them (rename, colour, hide, delete, change a point by dragging its marker or *Set again*), **Chain** measures several points in a row (pieces, sum, area when closed), two ticked measurements are compared (difference, ratio), *Copy as text* / *Copy as CSV*, the labels are drawn into saved pictures, and *Close file* names them. Tests: `shared-measure-store.test.mjs` (known cube, 3-4-5 triangle, 3 × 4 rectangle) and `dev/e2e-measure.mjs`.
+- **Measure+** (0.22.0): measurements stay. Each has a label on its line (value, name), the *Measurements* tab (it appears with the first one) lists them (rename, colour, hide, delete, change a point by dragging its marker or *Set again*), **Chain** measures several points in a row (pieces, sum, area when closed), two ticked measurements are compared (difference, ratio), *Copy as text* / *Copy as CSV*, the labels are drawn into saved PNG pictures except when the export option *Transparent (model only)* is selected; that option omits all measurements, and *Close file* names them. Tests: `shared-measure-store.test.mjs` (known cube, 3-4-5 triangle, 3 × 4 rectangle) and `dev/e2e-measure.mjs`.
 - **Details**: *Watertight*, *Volume* and *Surface area* appear a moment after the model is up; **Copy numbers** puts the rows on the clipboard as text.
 
 ## Studio look (0.9.0)
@@ -137,9 +151,8 @@ The *Studio* menu (key `L` switches it on and off) turns the view into a small p
 
 | Key | Action |
 | --- | --- |
-| `R` | reset the view |
+| `R` | show all (reset the view) |
 | `1` to `8` | views: isometric, front, back, left, right, top, bottom, hero (each shows the whole model) |
-| `R` | show all |
 | `W` / `G` / `B` | surface or mesh / grid / background |
 | `M`, `Esc` | measure, leave measuring |
 | `L` | studio look on or off |
@@ -180,7 +193,7 @@ for a part at the top). Nothing is written without your click, the STEP file is 
   "not available", never 0. Numbers have at most 6 significant digits, with a decimal comma in the German file and a point in English; a line shows the
   size and volume of the first placed copy of a part (equal parts, within 0.01 %, have equal numbers).
 - **Small parts filter.** A part hidden by size is not hidden for the export: *only visible parts* still exports it, and the CSV lists it. Size marked * = the unit was assumed, not read from the file.
-- **Tools.** The list describes the model as the converter read it; a working copy made by the Edit tab (decimate, move) does not change it.
+- **Tools.** The list, including its extra CSV columns and the small-parts filter's sizes and threshold, describes the model as the converter read it; a working copy made by the Edit tab (decimate, move, convert units) does not change these original numbers or their unit.
 
 ## Limits you should know
 
@@ -244,9 +257,18 @@ steps are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [licenses/](li
 
 ## Development
 
+Run the existing Node test suite without Orca using Node.js 20 or newer and Python 3 (for test fixtures where needed):
+
+```sh
+npm ci
+npm test
+```
+
+For browser tests, install the Playwright headless shell with `npx playwright install chromium-headless-shell`. Orca-specific validation and in-app smoke tests require the Orca desktop CLI.
+
 ```sh
 orca plugin validate . --json && orca plugin check . --json && orca plugin test . --json
-node dev/e2e-export.mjs                      # export every format in Chrome and open the copies in ../model-viewer-3d (needs Google Chrome)
+node dev/e2e-export.mjs                      # export every format in Chrome and open the copies in ../model-viewer-3d (needs the Playwright Chromium headless shell)
 npm ci && npm run build                      # rebuild editor/vendor from the locked npm packages (package-lock.json); the result must equal the committed files
 npm run verify-build                         # the same, into a temporary folder, compared with editor/vendor (also: node dev/vendor.mjs --check, offline)
 sh dev/privacy-check.sh                      # no private data in any file or in the whole Git history (0 findings expected)

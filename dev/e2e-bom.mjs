@@ -138,6 +138,41 @@ try {
     check(body.every((r) => r[1].trim() !== ''), 'every line has a part name')
     const flashed = await ev(`/(\\d+) (lines|Zeilen)/.test(document.body.textContent) ? document.body.textContent.match(/(\\d+) (lines|Zeilen)/)[1] : null`)
     check(flashed === null || Number(flashed) === body.length, `the confirmation names ${flashed} lines`)
+
+    // The part list and the small-parts filter describe the converter's original mesh,
+    // even if the working copy is converted from millimeters to centimeters.
+    const extra = await ev(`(() => {
+      const select = document.getElementById('b-bom-extra')
+      select.value = [...select.options].find((o) => o.value && o.value !== 'size').value
+      return select.value
+    })()`)
+    check(!!extra, 'a guide density can be selected')
+    const original = await saveList()
+    const originalTable = parseCsv(new TextDecoder('utf-8').decode(Uint8Array.from(original.bytes)).replace(/^﻿/, ''), sep)
+    check(originalTable[0].length === 8 && originalTable.slice(1).some((r) => r[7]), 'the original CSV contains all five extra columns including a mass')
+    await ev(`document.getElementById('bom-card').open = true`)
+    await waitFor(`[...document.querySelectorAll('.bom-body .bom-size')].some((e) => /mm/.test(e.textContent))`, 20000, 'the original sizes in the table')
+    const sizes = () => ev(`[...document.querySelectorAll('.bom-body .bom-size')].map((e) => e.textContent)`)
+    const filter = () => ev(`(() => {
+      const slider = document.getElementById('small-range')
+      slider.value = '5'
+      slider.dispatchEvent(new Event('input', { bubbles: true }))
+      return { label: document.getElementById('small-out').textContent, hidden: window.__h.parts.map((p) => !!p.sizeHidden) }
+    })()`)
+    const originalSizes = await sizes()
+    const originalFilter = await filter()
+    check(/mm/.test(originalFilter.label), 'the size filter uses the length unit read from the file')
+    const originalScale = await ev(`window.__h.parts[0].obj.parent.scale.x`)
+    await ev(`document.getElementById('tl-unit').value = 'cm'; document.getElementById('tl-convert').click()`)
+    await waitFor(`document.documentElement.dataset.tools === 'idle' && !document.getElementById('tl-status').hidden`, 60000, 'unit conversion to finish')
+    const convertedScale = await ev(`window.__h.parts[0].obj.parent.scale.x`)
+    check(Math.abs(convertedScale - originalScale / 10) < 1e-8, 'the working copy was converted to centimeters')
+    const converted = await saveList()
+    check(JSON.stringify(converted.bytes) === JSON.stringify(original.bytes), 'the original CSV dimensions, unit and mass stay unchanged')
+    await ev(`document.getElementById('bom-card').open = false; document.getElementById('bom-card').open = true`)
+    await sleep(100)
+    check(JSON.stringify(await sizes()) === JSON.stringify(originalSizes), 'the table dimensions stay in the original unit')
+    check(JSON.stringify(await filter()) === JSON.stringify(originalFilter), 'the filter threshold and hidden parts still refer to the original model')
   }
   console.log(failures ? `\n${failures} of ${total} check(s) failed` : `\nall ${total} checks passed`)
 } catch (e) {

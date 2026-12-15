@@ -213,6 +213,8 @@ let diag = 1
 let boundsBox = new THREE.Box3()
 let allMaterials = new Set()
 let unitInfo = { short: 'mm', label: '' }
+let bomUnit = null // the unit of the converter's unedited mesh, not the working copy
+let bomDiag = 1 // the extent filter compares the original parts with the original model
 let chrome = null // the toolbar and tabs (chrome-layout.js)
 let multiSelect = false // "Select several": every click adds a part (no key needed)
 let selectedRow = -1 // the list row chosen last (the main one), -1: none
@@ -247,6 +249,8 @@ function disposeModel() {
   parts = []
   rows = []
   bomMeshes = []
+  bomUnit = null
+  bomDiag = 1
   bomLines = null
   bomLeaf = null
   extGen++
@@ -525,8 +529,10 @@ function buildModel(msg, unit, fileBytes, rec) {
   tree.reset()
   allMaterials = new Set([...shading.shared, ...parts.map((p) => p.orig)])
   unitInfo = unit
+  bomUnit = { ...unit }
   applyUp()
   fitBounds()
+  bomDiag = diag
   if (!Number.isFinite(diag) || boundsBox.isEmpty()) return fail(t('bad_coords'))
   applyMaterialFlags()
   buildHelpers()
@@ -1003,15 +1009,15 @@ function selectFromTable(list, mode) {
 }
 function initBomUi() {
   if (!$('bom-host') || !$('small-host')) return
-  const sizeText = (l) => (l.ext ? `${F.len(l.ext[0])} ${unitInfo.short}${unitFromFile(unitInfo.mode) ? '' : '*'}` : '')
+  const sizeText = (l) => (l.ext ? `${F.len(l.ext[0])} ${bomUnit.short}${unitFromFile(bomUnit.mode) ? '' : '*'}` : '')
   bomUi = createBomTable({ t, fmt: F.int, host: $('bom-host'), getLines: () => (model ? bomLinesNow() : []), sizeText, selected: () => new Set(selectedIndices()), onSelect: selectFromTable })
   smallFilter = createSmallFilter({
     t,
     fmt: F.dec,
     host: $('small-host'),
     sizes: () => (model ? sizesFromLines(bomLinesNow(), parts.length) : []),
-    diagonal: () => diag,
-    limitText: (v) => `${F.len(v)} ${unitInfo.short}`,
+    diagonal: () => bomDiag,
+    limitText: (v) => `${F.len(v)} ${bomUnit?.short || ''}`,
     hiddenNow: () => parts.reduce((a, p) => a + (p.sizeHidden ? 1 : 0), 0),
     apply: (hidden) => {
       parts.forEach((p, k) => {
@@ -1387,7 +1393,7 @@ $('b-bom-csv').onclick = async () => {
     let lines = buildBom(rows, bomMeshes, choice !== '')
     if (choice !== '') {
       const labels = { length: t('bom_col_length'), width: t('bom_col_width'), height: t('bom_col_height'), volume: t('bom_col_volume'), mass: t('bom_col_mass'), approx: t('bom_col_approx'), assumed: t('bom_col_assumed') }
-      const x = bomExtraColumns(lines, labels, { unit: unitInfo.short, mode: unitInfo.mode, density: choice === 'size' ? null : densityOf(choice), comma: locale === 'de' })
+      const x = bomExtraColumns(lines, labels, { unit: bomUnit.short, mode: bomUnit.mode, density: choice === 'size' ? null : densityOf(choice), comma: locale === 'de' })
       header.push(...x.header)
       lines = x.lines
     }
