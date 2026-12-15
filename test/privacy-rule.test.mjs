@@ -14,19 +14,28 @@ const P = 'Life' + 'Good'
 const AT = '@'
 const MAIL = '278775939+' + P + '-acc' + AT + 'users.noreply.github.com'
 const OTHER = 'Man' + 'uel'
+const DISPLAY = P + '.acc'
+const SERVICE_NAME = 'GitHub'
+const SERVICE_MAIL = 'noreply' + AT + 'github.com'
+const PRIVATE_MAIL = 'test-person' + AT + 'example.org'
 
-function check ({ name = P, mail = MAIL, message = 'Add a file', text = 'hello\n', branch = P + '/feature', merge = false, mergeMessage = null, words = true }) {
+function check ({ name = P, mail = MAIL, committerName = name, committerMail = mail, checkoutMain = false, message = 'Add a file', text = 'hello\n', branch = P + '/feature', merge = false, mergeMessage = null, words = true }) {
   const dir = mkdtempSync(join(tmpdir(), 'privacy-rule-'))
   try {
     mkdirSync(join(dir, 'dev'))
     copyFileSync(join(root, 'dev/privacy-check.sh'), join(dir, 'dev/privacy-check.sh'))
     writeFileSync(join(dir, '.gitignore'), 'dev/privacy-words.local\n')
     if (words) writeFileSync(join(dir, 'dev/privacy-words.local'), [OTHER, P.toLowerCase()].join('\n') + '\n')
-    const env = { ...process.env, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: mail, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: mail, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+    const env = { ...process.env, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: mail, GIT_COMMITTER_NAME: committerName, GIT_COMMITTER_EMAIL: committerMail, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
     const git = (...a) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', ...a], { cwd: dir, env, stdio: 'pipe' })
-    git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'Start')
+    git('init', '-q'); git('add', '-A')
+    // Keep the main branch clean for the all-refs regression.
+    if (checkoutMain) Object.assign(env, { GIT_AUTHOR_NAME: P, GIT_AUTHOR_EMAIL: MAIL, GIT_COMMITTER_NAME: P, GIT_COMMITTER_EMAIL: MAIL })
+    git('commit', '-qm', 'Start')
+    if (checkoutMain) Object.assign(env, { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: mail, GIT_COMMITTER_NAME: committerName, GIT_COMMITTER_EMAIL: committerMail })
     git('switch', '-qc', branch); writeFileSync(join(dir, 'a.txt'), text); git('add', '-A'); git('commit', '-qm', message)
     if (merge) { git('switch', '-q', 'main'); git('merge', '-q', '--no-ff', '-m', mergeMessage ?? `Merge branch '${branch}' into ${P}/release`, branch) }
+    if (checkoutMain) git('switch', '-q', 'main')
     const r = spawnSync('sh', ['dev/privacy-check.sh'], { cwd: dir, encoding: 'utf8' })
     return { code: r.status, out: r.stdout }
   } finally { rmSync(dir, { recursive: true, force: true }) }
@@ -35,6 +44,29 @@ function check ({ name = P, mail = MAIL, message = 'Add a file', text = 'hello\n
 test('the publishing identity, a branch under its name and a merge message naming such branches pass', () => {
   const r = check({ merge: true })
   assert.equal(r.code, 0, r.out)
+})
+
+test('the exact public web author and the exact GitHub service committer pass', () => {
+  const r = check({ name: DISPLAY, mail: MAIL, committerName: SERVICE_NAME, committerMail: SERVICE_MAIL, merge: true })
+  assert.equal(r.code, 0, r.out)
+})
+
+test('the new identity exceptions are exact and role-specific', () => {
+  assert.equal(check({ name: DISPLAY, mail: PRIVATE_MAIL, committerName: SERVICE_NAME, committerMail: SERVICE_MAIL }).code, 1)
+  assert.equal(check({ name: DISPLAY + ' Extra', committerName: SERVICE_NAME, committerMail: SERVICE_MAIL }).code, 1)
+  assert.equal(check({ name: DISPLAY, committerName: SERVICE_NAME, committerMail: 'other' + AT + 'github.com' }).code, 1)
+  assert.equal(check({ name: DISPLAY, committerName: SERVICE_NAME + ' Extra', committerMail: SERVICE_MAIL }).code, 1)
+  assert.equal(check({ name: SERVICE_NAME, mail: SERVICE_MAIL, committerName: P, committerMail: MAIL }).code, 1)
+  assert.equal(check({ name: P, committerName: DISPLAY, committerMail: MAIL }).code, 1)
+  assert.equal(check({ name: DISPLAY, committerName: SERVICE_NAME, committerMail: SERVICE_MAIL, text: DISPLAY + ' <' + MAIL + '>\n' }).code, 1)
+  assert.equal(check({ name: DISPLAY, committerName: SERVICE_NAME, committerMail: SERVICE_MAIL, message: DISPLAY + ' <' + MAIL + '>' }).code, 1)
+  assert.equal(check({ text: P + ' <' + MAIL + '>\n' }).code, 1)
+  assert.equal(check({ message: P + ' <' + MAIL + '>' }).code, 1)
+})
+
+test('a nonapproved identity in an unmerged branch is still found from main', () => {
+  const r = check({ name: DISPLAY, mail: PRIVATE_MAIL, committerName: SERVICE_NAME, committerMail: SERVICE_MAIL, checkoutMain: true })
+  assert.equal(r.code, 1)
 })
 
 test('another person with the publishing address, or the publishing name with another address, is a finding', () => {
