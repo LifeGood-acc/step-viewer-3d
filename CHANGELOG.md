@@ -2,25 +2,23 @@
 
 ## 0.37.0
 
-Release notes: `RELEASE-NOTES-0.37.0.md`.
+[Release notes](docs/releases/0.37.0.md)
 
-- **Open large assemblies with a lighter first view.** The memory warning offers a quality choice and a Cancel button on the first import and when replacing an open file, including with the sidebar closed. Coarse quality is preselected for a lighter start, with CAD edges initially off. Edges can be enabled in *Appearance*. The warning estimates converter memory at Normal quality, and actual use depends on the geometry and quality.
-- **Keep the current view until a replacement is ready.** A replacement takes effect after its first successful render. Cancelling or failing an import keeps the previous model, camera, selection and measurements available. A failed initial import can be retried.
-- **Find and isolate parts in assemblies.** The selection shows its assembly path. Same-name siblings get distinct numbered labels, and filtered matches show their assembly context visually and in accessible names. Use *Isolate* to show the selected parts, *Show all* to restore visibility, or move keyboard focus between the 3D view and the part tree.
-- **Parts lists use the original imported geometry and units.** Editing the working mesh or changing display units leaves the source used by the parts table and CSV export intact. Geometry for optional parts-list measurements is calculated on demand.
-- The repository now includes a German README alongside the English README and runs automated checks in GitHub Actions.
-- Runs as `sandboxed-ui` with zero capabilities.
+- Large-assembly import offers quality and cancellation controls. A replacement keeps the current view until its first successful render.
+- Assembly paths distinguish search matches and same-name parts. Isolate selected parts or move keyboard focus between the view and the tree.
+- Parts lists and CSV exports use the original imported geometry and units.
+- Added a German README and GitHub Actions checks. The plugin runs as `sandboxed-ui` with zero capabilities.
 
 ## 0.36.3
 
-Release notes: `RELEASE-NOTES-0.36.3.md`.
+[Release notes](docs/releases/0.36.3.md)
 
-- **Export size verdict corrected:** Orca opens a copy in a tab only up to 50 MiB, whatever the format (binary or text); between 50 and 64 MiB a copy can be saved but not opened in a tab (drop it into the viewer or choose *Open another file…*), and over 64 MiB the Save dialog refuses it. This corrects the statement in 0.38.2 and 0.36.2 that binary copies open in a tab up to 64 MiB. Measured in the Orca window (1.4.305): a binary STL of 54.9 MB is refused with "File too large: 54.9MB exceeds 50MB limit", one of 45 MB opens. The 64 MiB limit applies to the Save dialog only. README updated.
+- Corrected the export size verdict. All formats open in a tab up to 50 MiB and can be saved up to 64 MiB.
 - Same permissions: `sandboxed-ui`, no capabilities, no network, no `eval`.
 
 ## 0.36.2
 
-Release notes: `RELEASE-NOTES-0.36.2.md`.
+[Release notes](docs/releases/0.36.2.md)
 
 - **Cut-off STEP files are named:** a file that does not end with `END-ISO-10303-21;` is still shown when the converter can read it, with a warning that it is probably incomplete; only when the converter fails does the error say the file is probably incomplete (still being written or cut off) or damaged, in English and German, instead of the general "not a valid STEP file" message.
 - **Export size verdict:** a copy in a binary format is said to open in a tab up to 64 MiB, a text copy (OBJ) up to 50 MiB (shared export code). The limits are taken from Orca's source, not measured in the window. STEP input stays at 50 MB because STEP is text.
@@ -29,7 +27,7 @@ Release notes: `RELEASE-NOTES-0.36.2.md`.
 
 ## 0.36.1
 
-Release notes: `RELEASE-NOTES-0.36.1.md`.
+[Release notes](docs/releases/0.36.1.md)
 
 - **New cover image:** the catalog cover shows the plugin's name, icon and a one-line description above a screenshot of the sample assembly with its part tree and the colors from the file.
 - The README keeps its own screenshots; the cover is only for the catalog.

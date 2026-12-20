@@ -258,6 +258,8 @@ steps are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [licenses/](li
 
 ## Development
 
+See the [changelog](CHANGELOG.md) for version history and release notes.
+
 Run the existing Node test suite without Orca using Node.js 20 or newer and Python 3 (for test fixtures where needed):
 
 ```sh
