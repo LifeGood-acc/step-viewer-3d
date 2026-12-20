@@ -2067,17 +2067,45 @@ $('b-close').onclick = async () => {
 }
 
 // ---------- document ----------
+let importGatePanel = null
+const importGateVisibility = new MutationObserver(() => {
+  const section = $('quality-sec')
+  if (!importGatePanel || (shell.isPanelOpen() && !$('tp-info').hidden && section.open)) return
+  showImportGatePanel()
+  $('b-gate-cancel').focus()
+})
+
+function showImportGatePanel() {
+  if (!shell.isPanelOpen()) shell.setPanelOpen(true, false)
+  if (chrome.tabs.current() !== 'info') chrome.tabs.select('info', false)
+  if (!$('quality-sec').open) $('quality-sec').open = true
+}
+
 function hideImportGate() {
   $('gate').hidden = true
+  if (importGatePanel) {
+    importGateVisibility.disconnect()
+    const { open, tab } = importGatePanel
+    importGatePanel = null
+    if (tab && tab !== chrome.tabs.current()) chrome.tabs.select(tab, false)
+    if (open !== shell.isPanelOpen()) shell.setPanelOpen(open, false)
+  }
   const section = $('quality-sec')
   if (section.parentNode !== qualityHome.parentNode) qualityHome.after(section)
 }
 
 function showImportGate(focusId) {
   const section = $('quality-sec')
+  const wasHidden = $('gate').hidden
   $('gate').hidden = false
   if (model) {
-    shell.openSection('quality-sec')
+    if (!importGatePanel) {
+      importGatePanel = { open: shell.isPanelOpen(), tab: chrome.tabs.current() }
+      importGateVisibility.observe($('main'), { attributes: true, attributeFilter: ['class'] })
+      importGateVisibility.observe($('tp-info'), { attributes: true, attributeFilter: ['hidden'] })
+      importGateVisibility.observe(section, { attributes: true, attributeFilter: ['open'] })
+    }
+    showImportGatePanel()
   } else {
     // The Info tab is unavailable until a model has loaded. Keep the same controls in the start card.
     const note = $('drop-note')
@@ -2085,7 +2113,7 @@ function showImportGate(focusId) {
     $('drop').hidden = false
     section.open = true
   }
-  if (document.activeElement !== $('quality')) $(focusId).focus()
+  if (wasHidden || document.activeElement !== $('quality')) $(focusId).focus()
 }
 
 // Big files: warn before reading, because the converter needs roughly 40 times the file size in memory (measured).

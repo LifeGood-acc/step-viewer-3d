@@ -69,23 +69,34 @@ async function checkFirstImport(page, url, file, locale) {
   const gate = page.locator('#drop #gate')
   const cancel = page.locator('#b-gate-cancel')
   const go = page.locator('#b-go')
-  for (const attempt of [1, 2]) {
-    await input.setInputFiles(file)
+  const checkWarning = async () => {
     await page.waitForFunction(() => document.documentElement.dataset.state === 'awaiting-confirmation')
     await gate.waitFor({ state: 'visible' })
     assert.equal(await page.evaluate(() => window.__h.parts.length), 0)
     assert.equal(await quality.inputValue(), 'coarse')
     assert.match(await gate.locator('#gate-text').textContent(), /Normal.*GB|GB.*Normal/)
     assert.equal(await cancel.evaluate((el) => el === document.activeElement), true)
-    if (attempt === 1) {
-      await page.keyboard.press('Escape')
-      await page.waitForFunction(() => document.documentElement.dataset.state === 'cancelled')
-      await go.waitFor({ state: 'visible' })
-      assert.equal(await go.evaluate((el) => el === document.activeElement), true)
-      assert.equal(await cancel.isHidden(), true)
-      assert.equal(await page.locator('#b-pick').isVisible(), true)
-    }
   }
+  const cancelWarning = async () => {
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.documentElement.dataset.state === 'cancelled')
+    await go.waitFor({ state: 'visible' })
+    assert.equal(await go.textContent(), locale === 'de' ? 'Erneut versuchen' : 'Try again')
+    assert.equal(await go.evaluate((el) => el === document.activeElement), true)
+    assert.equal(await cancel.isHidden(), true)
+    assert.equal(await page.locator('#b-pick').isVisible(), true)
+  }
+  await input.setInputFiles(file)
+  await checkWarning()
+  await cancelWarning()
+  await go.click()
+  await checkWarning()
+  await cancelWarning()
+  await page.keyboard.press('Enter')
+  await checkWarning()
+  await cancelWarning()
+  await input.setInputFiles(file)
+  await checkWarning()
   await page.keyboard.press('Shift+Tab')
   assert.equal(await go.evaluate((el) => el === document.activeElement), true)
   await page.keyboard.press('Enter')
@@ -95,7 +106,65 @@ async function checkFirstImport(page, url, file, locale) {
   assert.equal(await page.locator('#b-edges').getAttribute('aria-pressed'), 'false')
   assert.equal(await page.locator('#drop').isHidden(), true)
   assert.equal(await page.locator('#tp-info #quality-sec').count(), 1)
-  console.log(`${locale.toUpperCase()}: First-file warning opens from an empty viewer, cancels and reopens, then loads Coarse by keyboard`)
+  console.log(`${locale.toUpperCase()}: First-file warning, cancel, Retry by click and Enter, choose the same file again and load Coarse by keyboard`)
+}
+
+async function checkReplacementWarning(page, file, locale) {
+  await page.setViewportSize({ width: 1100, height: 850 })
+  await page.waitForFunction(() => document.body.dataset.layout === 'wide')
+  const panel = page.locator('#b-panel')
+  const path = page.locator('#selection-path')
+  const gate = page.locator('#tp-info #gate')
+  const cancel = page.locator('#b-gate-cancel')
+  const panelPrefs = () => page.evaluate(() => {
+    const prefs = JSON.parse(localStorage.getItem('step-viewer-3d.v2') || '{}')
+    return { open: prefs.ui?.panelWide, tab: prefs.tab }
+  })
+  if (await panel.getAttribute('aria-pressed') === 'false') await panel.click()
+  await page.evaluate(() => {
+    const { parts, chrome } = window.__h
+    chrome.selectTabOf('parts')
+    window.beforeWarning = parts
+  })
+  const selection = await path.textContent()
+  assert.ok(selection)
+  const selectedRows = () => page.locator('#parts [aria-selected="true"]').evaluateAll((rows) => rows.map((r) => r.dataset.i))
+  const selected = await selectedRows()
+  assert.ok(selected.length > 0)
+  for (const open of [true, false]) {
+    if (!open) await panel.click()
+    assert.equal(await panel.getAttribute('aria-pressed'), String(open))
+    const saved = await panelPrefs()
+    if (!open) assert.equal(saved.open, false)
+    await page.locator('#file-input').setInputFiles(file)
+    await page.waitForFunction(() => document.documentElement.dataset.state === 'awaiting-confirmation')
+    await gate.waitFor({ state: 'visible' })
+    assert.equal(await panel.getAttribute('aria-pressed'), 'true')
+    assert.equal(await cancel.evaluate((el) => el === document.activeElement), true)
+    assert.equal(await page.locator('#quality').inputValue(), 'coarse')
+    assert.match(await gate.locator('#gate-text').textContent(), /Normal.*GB|GB.*Normal/)
+    assert.deepEqual(await panelPrefs(), saved)
+    if (open) {
+      await cancel.click()
+    } else {
+      // Changing the layout normally reapplies the saved closed state during an import.
+      await page.setViewportSize({ width: 1360, height: 890 })
+      await page.waitForFunction(() => document.body.dataset.layout === 'three')
+      await gate.waitFor({ state: 'visible' })
+      assert.equal(await cancel.evaluate((el) => el === document.activeElement), true)
+      await page.keyboard.press('Escape')
+    }
+    await page.waitForFunction(() => document.documentElement.dataset.state === 'ok')
+    assert.equal(await gate.isHidden(), true)
+    assert.equal(await panel.getAttribute('aria-pressed'), String(open))
+    assert.deepEqual(await panelPrefs(), saved)
+    assert.equal(await page.evaluate(() => window.__h.chrome.tabs.current()), 'parts')
+    assert.equal(await page.evaluate(() => window.__h.parts === window.beforeWarning), true)
+    assert.equal(await path.textContent(), selection)
+    assert.deepEqual(await selectedRows(), selected)
+    assert.equal(await page.locator('#gl').evaluate((el) => el === document.activeElement), true)
+  }
+  console.log(`${locale.toUpperCase()}: Replacement warning opens either sidebar state and cancellation restores the panel, selection and model`)
 }
 
 async function checkSiblingSelection(page, locale) {
@@ -522,9 +591,14 @@ if (process.argv[2] === '--fixtures') {
     assert.equal(stats.length, 1)
     assert.equal(await visible(), 8)
     assert.match(await path.textContent(), /Machine › Cover › Pin/)
+    const sidebar = page.locator('#b-panel')
+    assert.equal(await sidebar.getAttribute('aria-pressed'), 'true')
+    await sidebar.click()
     await open(files.large)
     await page.locator('#b-go').click()
     await expectLoaded(2, 'assembly-500.step')
+    assert.equal(await sidebar.getAttribute('aria-pressed'), 'false')
+    await sidebar.click()
     assert.equal(stats.at(-1).parts, 500)
     assert.equal(stats.at(-1).quality, 'coarse')
     assert.equal(await page.locator('#b-edges').getAttribute('aria-pressed'), 'false')
@@ -683,6 +757,7 @@ if (process.argv[2] === '--fixtures') {
       fresh.on('pageerror', (err) => errors.push(err.message))
       await checkFirstImport(fresh, `http://127.0.0.1:${port}/h/index.html`, files.large, locale)
       await checkSiblingSelection(fresh, locale)
+      await checkReplacementWarning(fresh, files.large, locale)
       await fresh.close()
     }
     assert.deepEqual(errors, [])
