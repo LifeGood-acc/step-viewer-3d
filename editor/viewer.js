@@ -126,7 +126,6 @@ controls.screenSpacePanning = true
 controls.zoomToCursor = true
 controls.enableDamping = false
 canvas.tabIndex = 0
-canvas.setAttribute('aria-label', t('view_focus_hint'))
 canvas.setAttribute('role', 'img')
 canvas.setAttribute('aria-label', t('canvas_label'))
 controls.listenToKeyEvents(canvas) // arrow keys pan when the view has focus
@@ -168,6 +167,9 @@ window.addEventListener('pagehide', () => {
   stopJob()
   dropWorker(warm)
   disposeModel()
+  clearHelpers()
+  for (const material of shading.shared) material.dispose()
+  edgeMat?.dispose()
   renderer.dispose()
 })
 
@@ -178,6 +180,11 @@ function requestRender() {
   requestAnimationFrame(() => {
     wantRender = false
     renderer.render(scene, camera)
+    if (model && lastStats.firstViewMs === null) {
+      lastStats.firstViewMs = lastStats.fileReadMs + performance.now() - lastStats.readStartedAt
+      logState()
+      if (document.documentElement.dataset.state === 'rendering') setStateAttr('ok')
+    }
     viewFrame()
   })
 }
@@ -216,6 +223,8 @@ const center = new THREE.Vector3()
 let diag = 1
 let boundsBox = new THREE.Box3()
 let allMaterials = new Set()
+let previewWithoutEdges = false
+const edgesEnabled = () => state.edges && !previewWithoutEdges
 let unitInfo = { short: 'mm', label: '' }
 let bomUnit = null // the unit of the converter's unedited mesh, not the working copy
 let bomDiag = 1 // the extent filter compares the original parts with the original model
@@ -248,7 +257,11 @@ function disposeModel() {
   if (!model) return
   modelRoot.remove(model)
   model.traverse((o) => o.geometry && o.geometry.dispose())
-  for (const m of allMaterials) m.dispose()
+  for (const m of allMaterials) {
+    if (shading.shared.includes(m)) continue
+    shading.flatSet.delete(m)
+    m.dispose()
+  }
   allMaterials = new Set()
   parts = []
   rows = []
@@ -382,10 +395,10 @@ function startRead() {
   const bytes = current.bytes
   const rec0 = current
   incoming = rec0
+  const t0 = performance.now()
   const unit = planUnit(detectStepUnit(bytes))
   const qualityAtStart = state.quality
   const params = converterParams(qualityAtStart, unit.linearUnit)
-  const t0 = performance.now()
   const rec = takeWorker()
   if (!rec) return reject(t('no_worker'))
   const me = { rec, worker: rec ? rec.worker : null, timer: 0, seq, onMsg: null, onFail: null }
@@ -404,11 +417,14 @@ function startRead() {
     showBusy(false)
     if (msg.type === 'error' && rec0.incomplete) return reject(t('step_incomplete', { size: F.mb(bytes.byteLength) }))
     if (msg.type === 'error') return reject(t('cannot_read', { size: F.mb(bytes.byteLength), why: msg.message === CONVERTER_FAILED ? t('converter_failed') : msg.message }))
+    if (!msg.meshes.length) return reject(t('no_shapes'))
+    let prepared
     try {
-      buildModel({ ...msg, quality: qualityAtStart }, unit, bytes.byteLength, rec0)
+      prepared = prepareModel(msg, rec0)
     } catch (e) {
-      reject(t('unexpected_error', { why: String(e?.message || e).slice(0, 300) }))
+      return reject(t('unexpected_error', { why: String(e?.message || e).slice(0, 300) }))
     }
+    commitModel(prepared, msg, unit, rec0, qualityAtStart, t0)
     if (restoreFocus && $('drop').hidden) canvas.focus({ preventScroll: true })
   }
   let started = false
@@ -438,133 +454,165 @@ function srgb(c) {
   return new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)
 }
 
-function buildModel(msg, unit, fileBytes, rec) {
-  const t0 = performance.now()
-  if (!msg.meshes.length) return reject(t('no_shapes'))
-  const group = new THREE.Group()
-  const newParts = []
-  for (const m of msg.meshes) {
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3))
-    geo.setIndex(new THREE.BufferAttribute(m.index, 1))
-    if (m.normal && m.normal.length === m.position.length) geo.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3))
-    else geo.computeVertexNormals()
-    const base = m.color ? srgb(m.color) : new THREE.Color(DEFAULT_COLOR)
-    const colored = m.faces.some((f) => f.color)
-    if (colored) {
-      // faces can carry their own colors: paint the vertices of each colored face's triangles
-      const col = new Float32Array(m.position.length)
-      for (let v = 0; v < m.position.length / 3; v++) col.set([base.r, base.g, base.b], v * 3)
-      for (const f of m.faces) {
-        if (!f.color) continue
-        const c = srgb(f.color)
-        for (let tri = f.first; tri <= f.last; tri++) {
-          for (let k = 0; k < 3; k++) {
-            const v = m.index[tri * 3 + k]
-            col[v * 3] = c.r
-            col[v * 3 + 1] = c.g
-            col[v * 3 + 2] = c.b
-          }
+function makePart(m, own) {
+  const geo = own(new THREE.BufferGeometry())
+  geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3))
+  geo.setIndex(new THREE.BufferAttribute(m.index, 1))
+  if (m.normal && m.normal.length === m.position.length) geo.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3))
+  else geo.computeVertexNormals()
+  const base = m.color ? srgb(m.color) : new THREE.Color(DEFAULT_COLOR)
+  const colored = m.faces.some((f) => f.color)
+  if (colored) {
+    // faces can carry their own colors: paint the vertices of each colored face's triangles
+    const col = new Float32Array(m.position.length)
+    for (let v = 0; v < m.position.length / 3; v++) col.set([base.r, base.g, base.b], v * 3)
+    for (const f of m.faces) {
+      if (!f.color) continue
+      const c = srgb(f.color)
+      for (let tri = f.first; tri <= f.last; tri++) {
+        for (let k = 0; k < 3; k++) {
+          const v = m.index[tri * 3 + k]
+          col[v * 3] = c.r
+          col[v * 3 + 1] = c.g
+          col[v * 3 + 2] = c.b
         }
       }
-      geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
     }
-    const mat = new THREE.MeshStandardMaterial({ color: colored ? 0xffffff : base, vertexColors: colored, roughness: 0.55, metalness: 0.15 })
-    if (!m.color && !colored) mat.userData.generic = true // the viewer's gray is not data of the model (exports leave it out)
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.name = m.name
-    group.add(mesh)
-    newParts.push({ obj: mesh, kind: 'mesh', name: m.name, tris: m.index.length / 3, verts: m.position.length / 3, faces: m.faces.length, ranges: m.faces, orig: mat, tint: null, visible: true, base })
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
   }
-  for (const p of newParts) {
-    p.rangesSig = geoSig(p.obj.geometry)
-    p.rangesOrig = p.ranges
-  } // the B-rep face ranges belong to these triangles; a tool that replaces them makes the ranges void
-  // Check the new model BEFORE the old one goes away.
-  const bb = new THREE.Box3()
-  for (const p of newParts) {
-    p.obj.geometry.computeBoundingBox()
-    bb.union(p.obj.geometry.boundingBox)
+  const mat = own(new THREE.MeshStandardMaterial({ color: colored ? 0xffffff : base, vertexColors: colored, roughness: 0.55, metalness: 0.15 }))
+  if (!m.color && !colored) mat.userData.generic = true // the viewer's gray is not data of the model (exports leave it out)
+  const mesh = new THREE.Mesh(geo, mat)
+  mesh.name = m.name
+  const part = { obj: mesh, kind: 'mesh', name: m.name, tris: m.index.length / 3, verts: m.position.length / 3, faces: m.faces.length, ranges: m.faces, orig: mat, tint: null, visible: true, base }
+  part.rangesSig = geoSig(geo)
+  part.rangesOrig = part.ranges
+  geo.computeBoundingBox()
+  return part
+}
+
+// Prepare every model-owned resource off scene. On failure the live model and its UI have not been touched.
+function prepareModel(msg, rec) {
+  const startedAt = performance.now()
+  const owned = new Set()
+  const own = (resource) => {
+    owned.add(resource)
+    return resource
   }
-  if (bb.isEmpty() || ![bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z].every(Number.isFinite)) {
-    group.traverse((o) => o.geometry && o.geometry.dispose())
-    for (const p of newParts) p.orig.dispose()
-    return reject(t('bad_coords'))
+  try {
+    const group = new THREE.Group()
+    const newParts = msg.meshes.map((m) => makePart(m, own))
+    const fileBounds = new THREE.Box3()
+    for (const p of newParts) {
+      group.add(p.obj)
+      fileBounds.union(p.obj.geometry.boundingBox)
+    }
+    if (fileBounds.isEmpty() || ![...fileBounds.min.toArray(), ...fileBounds.max.toArray()].every(Number.isFinite)) throw new Error(t('bad_coords'))
+    const newRows = buildRows(msg.root, msg.meshes.map((m) => m.name), (n) => t('part_n', { n }))
+    const newPartRows = []
+    newRows.forEach((row, i) => {
+      if (!row.group) newPartRows[row.meshes[0]] ??= i
+    })
+    const newBom = msg.meshes.map((m) => ({
+      name: m.name,
+      faces: m.faces.length,
+      get sig() { return (this.signature ??= meshSignature(m.position, m.index)) },
+      get measures() { return (this.dimensions ??= meshMeasures(m.position, m.index)) },
+      get ext() {
+        if (this.extent === undefined) this.extent = meshExtent(m.position, m.index)
+        return this.extent
+      }
+    }))
+    const sameDocument = rec.source === 'editor' && displayed?.source === 'editor'
+    const keepCamera = !firstFrame && (rec === displayed || sameDocument)
+    const lightweight = rec !== displayed && !sameDocument && (rec.large || summarizeParts(newParts).tris > WARN_TRIS)
+    const restoredView = rec.source === 'restore' ? pendingView : null
+    const up = ['y', 'z'].includes(restoredView?.up) ? restoredView.up : state.up
+    const nextBox = up === 'z' ? fileBounds.clone().applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2)) : fileBounds.clone()
+    const decorations = makeHelpers(nextBox, own)
+    const newMaterials = new Set(shading.shared)
+    const register = (m) => {
+      own(m)
+      newMaterials.add(m)
+    }
+    const shade = viewShading(restoredView) ?? state.shading
+    newParts.forEach((p, i) => {
+      newMaterials.add(p.orig)
+      p.obj.material = materialFor(p, i, shade, register)
+    })
+    let lineMat = edgeMat
+    let skipped = 0
+    const preferredEdges = typeof restoredView?.edges === 'boolean' ? restoredView.edges : state.edges
+    if (!lightweight && preferredEdges) {
+      lineMat ??= own(new THREE.LineBasicMaterial({ color: edgeColor() }))
+      skipped = buildEdges(newParts, lineMat, own)
+    }
+    return { group, newParts, newRows, newPartRows, newBom, newMaterials, decorations, nextBox, fileBounds, lineMat, skipped, lightweight, keepCamera, restoredView, up, startedAt }
+  } catch (e) {
+    for (const resource of owned) {
+      shading.flatSet.delete(resource)
+      resource.dispose()
+    }
+    throw e
   }
-  const newRows = buildRows(msg.root, msg.meshes.map((m) => m.name), (n) => t('part_n', { n }))
-  // A quality change or reload of the editor document keeps the camera.
-  const sameDocument = rec.source === 'editor' && displayed?.source === 'editor'
-  const lightweight = rec !== displayed && !sameDocument && (rec.large || summarizeParts(newParts).tris > WARN_TRIS)
-  const prevView = !firstFrame && (rec === displayed || sameDocument) ? { pos: camera.position.clone(), target: controls.target.clone() } : null
+}
+
+function commitModel(next, msg, unit, rec, quality, readStartedAt) {
+  const fileReadMs = rec === displayed ? 0 : rec.fileReadMs
+  if (studioUi) studioUi.studio.spin.stop()
   disposeModel()
-  model = group
-  displayed = rec
-  lastStats = { quality: msg.quality, readMs: msg.ms, buildMs: 0, wasmMB: msg.wasmMB, fileBytes, name: rec.name, source: rec.source, incomplete: rec.incomplete }
+  model = next.group
   modelRoot.add(model)
-  parts = newParts
-  rows = newRows
-  rows.forEach((row, i) => {
-    if (!row.group) partRows[row.meshes[0]] ??= i
-  })
-  // Keep the original arrays for the parts list even after editing the working copy.
-  bomMeshes = msg.meshes.map((m) => ({
-    name: m.name,
-    faces: m.faces.length,
-    get sig() { return (this.signature ??= meshSignature(m.position, m.index)) },
-    get measures() { return (this.dimensions ??= meshMeasures(m.position, m.index)) },
-    get ext() {
-      if (this.extent === undefined) this.extent = meshExtent(m.position, m.index)
-      return this.extent
-    }
-  }))
-  tree.reset()
-  allMaterials = new Set([...shading.shared, ...parts.map((p) => p.orig)])
+  displayed = rec
+  lastStats = { quality, readMs: msg.ms, buildMs: 0, firstViewMs: null, fileReadMs, readStartedAt, wasmMB: msg.wasmMB, fileBytes: rec.bytes.byteLength, name: rec.name, source: rec.source, incomplete: rec.incomplete }
+  parts = next.newParts
+  rows = next.newRows
+  partRows = next.newPartRows
+  bomMeshes = next.newBom
+  allMaterials = next.newMaterials
+  edgeMat = next.lineMat
+  previewWithoutEdges = next.lightweight
   unitInfo = unit
   bomUnit = { ...unit }
+  state.up = next.up
+  $('up').value = state.up
   applyUp()
-  fitBounds()
+  boundsBox = next.nextBox
+  updateBoundsNumbers()
+  next.fileBounds.getSize(fileSize)
   bomDiag = diag
-  if (!Number.isFinite(diag) || boundsBox.isEmpty()) return fail(t('bad_coords'))
-  applyMaterialFlags()
-  buildHelpers()
-  if (prevView) {
-    camera.position.copy(prevView.pos)
-    controls.target.copy(prevView.target)
-    controls.update()
-  } else {
-    resetView()
-    firstFrame = false
-  }
-  applyMaterials() // keeps "Color by part" and the shading after a re-read
-  if (lightweight) state.edges = false
-  applyEdges() // and the edges, made again for the new parts
+  tree.reset()
+  if (next.restoredView) applyViewOptions(next.restoredView)
+  installHelpers(next.decorations)
+  const restoredCamera = next.restoredView && restoreViewCamera(next.restoredView)
+  if (!restoredCamera && !next.keepCamera) resetView()
+  firstFrame = false
+  $('b-edges').setAttribute('aria-pressed', String(edgesEnabled()))
   updateClip()
-  lastStats.buildMs = performance.now() - t0
+  checkInfo = null
   buildStats()
   buildRowList()
   bomModelChanged()
   $('stats-sec').hidden = false
   $('sec-sec').hidden = false
-  setStateAttr('ok')
   hideStart()
-  logState()
   hideMsg()
-  checkInfo = null
-  if (toolsUi) toolsUi.modelChanged() // a new file: the old working copy is gone
+  if (toolsUi) toolsUi.modelChanged()
   if (partCard) partCard.invalidate()
   invalidateExport()
-  if (rec.source === 'restore' && pendingView) {
-    applyView(lightweight ? { ...pendingView, edges: false } : pendingView)
+  if (next.restoredView) {
     pendingView = null
     flash(t('keep_restored', { name: rec.name }))
-  } else if (rec.source !== 'editor' && rec.source !== 'restore' && rec.name && rec.bytes) {
-    // so it is still here when the panel is shown again
+  } else if (rec.source !== 'editor' && rec.source !== 'restore' && rec.name) {
     rememberFile(rec.name, rec.bytes.byteOffset === 0 && rec.bytes.byteLength === rec.bytes.buffer.byteLength ? rec.bytes.buffer : rec.bytes.slice().buffer)
   }
   if (pendingIgnored > 0) {
     flash(t('drop_more', { n: pendingIgnored }))
     pendingIgnored = 0
-  } else if (lightweight) flash(t('lightweight_edges'))
+  } else if (next.lightweight && state.edges) flash(t('lightweight_edges'))
+  else if (next.skipped) flash(t('edges_skipped', { n: next.skipped }))
+  lastStats.buildMs = performance.now() - next.startedAt
+  setStateAttr('rendering')
   requestRender()
 }
 
@@ -586,20 +634,23 @@ function fitBounds() {
     if (!p.obj.geometry.boundingBox) p.obj.geometry.computeBoundingBox()
     boundsBox.union(p.obj.geometry.boundingBox.clone().applyMatrix4(p.obj.matrixWorld))
   }
-  boundsBox.getSize(size)
-  boundsBox.getCenter(center)
-  diag = Math.max(size.length(), 1e-6)
+  updateBoundsNumbers()
   const inv = modelRoot.matrixWorld.clone().invert()
   const fb = new THREE.Box3()
   for (const p of parts) fb.union(p.obj.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(p.obj.matrixWorld)))
   fb.getSize(fileSize)
+}
+function updateBoundsNumbers() {
+  boundsBox.getSize(size)
+  boundsBox.getCenter(center)
+  diag = Math.max(size.length(), 1e-6)
 }
 
 let gridObj = null
 let axesObj = null
 let boxObj = null
 let gridStep = 1
-function buildHelpers() {
+function clearHelpers() {
   for (const o of [gridObj, axesObj, boxObj]) {
     if (o) {
       helpers.remove(o)
@@ -607,17 +658,40 @@ function buildHelpers() {
       o.material?.dispose()
     }
   }
-  const horiz = Math.max(size.x, size.z, diag * 0.1)
-  gridStep = niceStep(horiz * 1.5)
-  const cells = Math.min(200, Math.max(4, Math.ceil((horiz * 1.6) / gridStep / 2) * 2))
-  gridObj = new THREE.GridHelper(cells * gridStep, cells, 0x888888, 0x888888)
-  gridObj.position.set(center.x, boundsBox.min.y, center.z)
-  gridObj.material.transparent = true
-  gridObj.material.opacity = 0.35
-  axesObj = new THREE.AxesHelper(diag * 0.12)
-  axesObj.material.depthTest = false
-  axesObj.renderOrder = 10
-  boxObj = new THREE.Box3Helper(boundsBox, 0xe0a030)
+  gridObj = axesObj = boxObj = null
+}
+function makeHelpers(bounds, own = (resource) => resource) {
+  const dimensions = bounds.getSize(new THREE.Vector3())
+  const middle = bounds.getCenter(new THREE.Vector3())
+  const diagonal = Math.max(dimensions.length(), 1e-6)
+  const horiz = Math.max(dimensions.x, dimensions.z, diagonal * 0.1)
+  const step = niceStep(horiz * 1.5)
+  const cells = Math.min(200, Math.max(4, Math.ceil((horiz * 1.6) / step / 2) * 2))
+  const grid = new THREE.GridHelper(cells * step, cells, 0x888888, 0x888888)
+  own(grid.geometry)
+  own(grid.material)
+  grid.position.set(middle.x, bounds.min.y, middle.z)
+  grid.material.transparent = true
+  grid.material.opacity = 0.35
+  const axes = new THREE.AxesHelper(diagonal * 0.12)
+  own(axes.geometry)
+  own(axes.material)
+  axes.material.depthTest = false
+  axes.renderOrder = 10
+  const box = new THREE.Box3Helper(bounds, 0xe0a030)
+  own(box.geometry)
+  own(box.material)
+  return { grid, axes, box, step }
+}
+function buildHelpers() {
+  installHelpers(makeHelpers(boundsBox))
+}
+function installHelpers(next) {
+  clearHelpers()
+  gridObj = next.grid
+  axesObj = next.axes
+  boxObj = next.box
+  gridStep = next.step
   helpers.add(gridObj, axesObj, boxObj)
   applyHelperFlags()
   const far = diag * 40
@@ -643,46 +717,56 @@ function rangesOf(p) {
   // good while the triangles are the ones they were made for (also again after "Back to the file")
   return p.rangesOrig && p.rangesSig === geoSig(p.obj.geometry) ? p.rangesOrig : null
 }
-function ensureEdges() {
-  if (!edgeMat) edgeMat = new THREE.LineBasicMaterial({ color: edgeColor() })
+function buildEdges(targetParts, material, own = () => {}) {
   let skipped = 0
-  for (const p of parts) {
+  for (const p of targetParts) {
     if (p.edgeObj !== undefined) continue
     const geo = p.obj.geometry
-    let seg = new Float32Array(0)
-    try {
-      if (!geo.index || geo.index.count / 3 > EDGES_MAX_TRIANGLES) skipped++
-      else if (rangesOf(p) && rangesOf(p).length) seg = brepEdges(geo.getAttribute('position').array, geo.index.array, rangesOf(p))
-      else seg = angleEdges(geo) // the faces are not known (a tool changed the part): the sharp edges instead
-    } catch {
-      skipped++ // out of memory or the like: this part goes without edges
-    }
     p.edgeSig = geoSig(geo)
+    if (!geo.index || geo.index.count / 3 > EDGES_MAX_TRIANGLES) {
+      skipped++
+      p.edgeObj = null
+      continue
+    }
+    const ranges = rangesOf(p)
+    const seg = ranges?.length ? brepEdges(geo.getAttribute('position').array, geo.index.array, ranges) : angleEdges(geo)
     if (!seg.length) {
       p.edgeObj = null
       continue
     }
     const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.BufferAttribute(seg, 3))
-    const lines = new THREE.LineSegments(g, edgeMat)
-    lines.renderOrder = 1
-    p.obj.add(lines) // a child of the part: hidden with it, moved with it
-    p.edgeObj = lines
+    try {
+      g.setAttribute('position', new THREE.BufferAttribute(seg, 3))
+      const lines = new THREE.LineSegments(g, material)
+      lines.renderOrder = 1
+      p.obj.add(lines) // a child of the part: hidden with it, moved with it
+      p.edgeObj = lines
+    } catch (e) {
+      g.dispose()
+      throw e
+    }
+    own(g)
   }
-  if (skipped) flash(t('edges_skipped', { n: skipped }))
+  return skipped
 }
 // Edges from the angle between triangles (30 degrees), for a part whose B-rep faces are no longer known.
 function angleEdges(geo) {
   const e = new THREE.EdgesGeometry(geo, 30)
-  const arr = e.getAttribute('position').array.slice()
-  e.dispose()
-  return arr
+  try {
+    return e.getAttribute('position').array
+  } finally {
+    e.dispose()
+  }
 }
 function applyEdges() {
-  if (state.edges && model) ensureEdges()
-  for (const p of parts) if (p.edgeObj) p.edgeObj.visible = state.edges
+  if (edgesEnabled() && model) {
+    edgeMat ??= new THREE.LineBasicMaterial({ color: edgeColor() })
+    const skipped = buildEdges(parts, edgeMat)
+    if (skipped) flash(t('edges_skipped', { n: skipped }))
+  }
+  for (const p of parts) if (p.edgeObj) p.edgeObj.visible = edgesEnabled()
   if (edgeMat) edgeMat.color.set(edgeColor())
-  $('b-edges').setAttribute('aria-pressed', String(state.edges))
+  $('b-edges').setAttribute('aria-pressed', String(edgesEnabled()))
   applyMaterialFlags()
 }
 // After a tool: edges of a part whose shape was not touched (a move, a scale, a unit: the lines are children of the part and follow) stay;
@@ -699,7 +783,7 @@ function refreshEdges() {
     p.edgeObj = undefined
     changed++
   }
-  if (changed && state.edges) {
+  if (changed && edgesEnabled()) {
     applyEdges()
     flash(t('edges_changed'))
   } else if (changed) applyEdges()
@@ -852,7 +936,7 @@ function applyMaterialFlags() {
     m.depthWrite = x ? false : state.opacity >= 1
     m.clippingPlanes = state.clip.axis ? [clipPlane3] : null
     // with the edges on, the surfaces sit a little behind them, so the lines are not eaten by the faces they lie on
-    m.polygonOffset = state.edges || state.over
+    m.polygonOffset = edgesEnabled() || state.over
     m.polygonOffsetFactor = 1
     m.polygonOffsetUnits = 1
   }
@@ -882,15 +966,15 @@ function updateControls() {
 }
 
 // ---------- parts list ----------
-function materialFor(p, i) {
-  const sh = shading.forPart(state.shading, p, (m) => allMaterials.add(m))
+function materialFor(p, i, shade = state.shading, register = (m) => allMaterials.add(m)) {
+  const sh = shading.forPart(shade, p, register)
   if (sh) return sh
   if (!state.tint) return p.orig
   if (!p.tint) {
     p.tint = p.orig.clone()
+    register(p.tint)
     p.tint.vertexColors = false
     p.tint.color.setHSL(partHue(i), 0.62, 0.55, THREE.SRGBColorSpace)
-    allMaterials.add(p.tint)
   }
   return p.tint
 }
@@ -1525,7 +1609,12 @@ $('b-resetprefs').onclick = () => {
   refreshBg()
 }
 $('b-wire').onclick = () => toggle('wire', applyMaterialFlags)
-$('b-edges').onclick = () => toggle('edges', applyEdges)
+$('b-edges').onclick = () => {
+  state.edges = !edgesEnabled()
+  previewWithoutEdges = false
+  applyEdges()
+  scheduleViewSave()
+}
 $('b-back').onclick = () => toggle('back', applyMaterialFlags)
 $('b-grid').onclick = () => toggle('grid', redrawHelpers)
 $('b-axes').onclick = () => toggle('axes', redrawHelpers)
@@ -1672,15 +1761,7 @@ async function closeModel() {
   checkInfo = null
   state.clip.axis = ''
   $('sec-axis').value = '' // the section goes with the model
-  for (const o of [gridObj, axesObj, boxObj]) {
-    // the floor grid, axes and box belong to the model too
-    if (o) {
-      helpers.remove(o)
-      o.geometry?.dispose()
-      o.material?.dispose()
-    }
-  }
-  gridObj = axesObj = boxObj = null
+  clearHelpers()
   if (toolsUi) toolsUi.modelChanged()
   invalidateExport()
   firstFrame = true // the next model is fitted, not shown from the camera of this one
@@ -1773,6 +1854,27 @@ function scheduleViewSave() {
   clearTimeout(viewTimer)
   viewTimer = setTimeout(() => keptMeta && model && sessionStore.keepView(viewState()), 600)
 }
+const viewShading = (v) => ['original', 'solid', 'normals', 'xray', 'matcap', 'flat', 'vertex'].includes(v?.shading) ? v.shading : null
+function applyViewOptions(v) {
+  for (const k of ['wire', 'edges', 'grid', 'axes', 'box', 'over', 'back']) if (typeof v[k] === 'boolean') state[k] = v[k]
+  if (viewShading(v)) {
+    state.shading = v.shading
+    $('shading').value = v.shading
+  }
+  if (Number.isFinite(v.opacity)) {
+    state.opacity = Math.min(1, Math.max(0.1, v.opacity))
+    $('opacity').value = String(Math.round(state.opacity * 100))
+    $('opacity-out').textContent = $('opacity').value
+  }
+}
+function restoreViewCamera(v) {
+  const coord = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
+  if (!coord(v.pos) || !coord(v.target)) return false
+  camera.position.fromArray(v.pos)
+  controls.target.fromArray(v.target)
+  controls.update()
+  return true
+}
 function applyView(v) {
   if (!v || !model) return
   if (['y', 'z'].includes(v.up) && v.up !== state.up) {
@@ -1783,24 +1885,12 @@ function applyView(v) {
     buildHelpers()
     updateClip()
   }
-  for (const k of ['wire', 'edges', 'grid', 'axes', 'box', 'over', 'back']) if (typeof v[k] === 'boolean') state[k] = v[k]
-  if (['original', 'solid', 'normals', 'xray', 'matcap', 'flat', 'vertex'].includes(v.shading)) {
-    state.shading = v.shading
-    $('shading').value = v.shading
-  }
-  if (Number.isFinite(v.opacity)) {
-    state.opacity = Math.min(1, Math.max(0.1, v.opacity))
-    $('opacity').value = String(Math.round(state.opacity * 100))
-    $('opacity-out').textContent = $('opacity').value
-  }
+  if (typeof v.edges === 'boolean') previewWithoutEdges = false
+  applyViewOptions(v)
   applyMaterials()
   applyEdges()
   applyHelperFlags()
-  if (Array.isArray(v.pos) && v.pos.length === 3 && v.pos.every(Number.isFinite) && Array.isArray(v.target) && v.target.length === 3 && v.target.every(Number.isFinite)) {
-    camera.position.fromArray(v.pos)
-    controls.target.fromArray(v.target)
-    controls.update()
-  }
+  restoreViewCamera(v)
   requestRender()
 }
 let restoreTried = false
@@ -1837,7 +1927,7 @@ function onDocument(d) {
 }
 
 // Both Orca's document and a dropped or picked file end here. `inc` says who opened it.
-function acceptBytes(bytes, inc, seqArg) {
+function acceptBytes(bytes, inc, seqArg, fileReadMs = 0) {
   const seq = seqArg ?? ++loadSeq
   incoming = inc
   stopJob()
@@ -1848,7 +1938,7 @@ function acceptBytes(bytes, inc, seqArg) {
   if (!looksLikeStep(bytes)) return reject(t('not_step'))
   if (bytes.byteLength > HARD_MAX_BYTES) return reject(t('too_big', { size: F.mb(bytes.byteLength), max: F.mb(HARD_MAX_BYTES) }))
   const large = bytes.byteLength > WARN_BYTES
-  current = { bytes, seq, name: inc.name, source: inc.source, large, confirmed: false, fineConfirmed: false, incomplete: !stepIsComplete(bytes) }
+  current = { bytes, seq, name: inc.name, source: inc.source, large, fileReadMs, confirmed: false, fineConfirmed: false, incomplete: !stepIsComplete(bytes) }
   const liveEditor = inc.source === 'editor' && displayed?.source === 'editor'
   setQuality(liveEditor ? lastStats.quality : large ? 'coarse' : preferredQuality())
   gateOrRead()
@@ -1903,6 +1993,7 @@ function logState() {
       quality: lastStats.quality,
       readMs: Math.round(lastStats.readMs),
       buildMs: Math.round(lastStats.buildMs),
+      firstViewMs: Math.round(lastStats.firstViewMs),
       converterMB: Math.round(lastStats.wasmMB)
     })
   )
@@ -1916,6 +2007,7 @@ async function openFiles(fileList, source) {
   const { file, ignored } = plan
   hideStart() // the file is accepted: the busy panel, the memory gate and any result are visible, the start card is not in the way
   const seq = ++loadSeq
+  const fileStartedAt = performance.now()
   const inc = { name: file.name, source }
   incoming = inc
   stopJob()
@@ -1934,7 +2026,7 @@ async function openFiles(fileList, source) {
   }
   if (seq !== loadSeq) return // another file was opened while this one was being read
   pendingIgnored = ignored
-  acceptBytes(new Uint8Array(buf), inc, seq) // from here the memory gate, the busy panel and Cancel work as for any STEP file
+  acceptBytes(new Uint8Array(buf), inc, seq, performance.now() - fileStartedAt)
 }
 
 const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')

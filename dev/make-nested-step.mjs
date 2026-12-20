@@ -17,7 +17,7 @@
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-/** The tree: { name, box?: { size: [w, d, h] }, at?: [x, y, z] (placement in the parent), kids?: [] }. */
+/** The tree: { name, box?: { size: [w, d, h], divisions?: number }, at?: [x, y, z] (placement in the parent), kids?: [] }. */
 export const NESTED_TREE = {
   name: 'Machine',
   kids: [
@@ -95,46 +95,57 @@ export function nestedStep(tree = NESTED_TREE) {
   const unc = add(`UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.E-5),#${len},'distance_accuracy_value','confusion accuracy')`)
   const ctx = add(`(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#${unc}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#${len},#${ang},#${sol}))REPRESENTATION_CONTEXT('Context','3D Context with UNIT and UNCERTAINTY'))`)
 
-  /** A box solid with its corner at the origin of its own coordinate system: planes and straight edges. */
-  function boxSolid(name, [w, d, h]) {
-    const V = []
-    for (let i = 0; i < 8; i++) V.push([i & 1 ? w : 0, i & 2 ? d : 0, i & 4 ? h : 0])
-    const vp = V.map((p) => add(`VERTEX_POINT('',#${pt(p)})`))
-    const edgeOf = new Map() // "a-b" (a < b) -> { id, from, to }
-    for (let a = 0; a < 8; a++)
-      for (let b = a + 1; b < 8; b++) {
-        const x = a ^ b
-        if (x !== 1 && x !== 2 && x !== 4) continue // an edge joins corners that differ in one coordinate
-        const dv = V[b].map((c, i) => c - V[a][i])
-        const length = Math.hypot(...dv)
-        const line = add(`LINE('',#${pt(V[a])},#${add(`VECTOR('',#${dir(dv.map((c) => c / length))},${num(length)})`)})`)
-        edgeOf.set(`${a}-${b}`, { id: add(`EDGE_CURVE('',#${vp[a]},#${vp[b]},#${line},.T.)`), from: a, to: b })
+  // One closed solid. Adjacent planar faces share vertices and edges, including along the sides of each face grid.
+  function boxSolid(name, size, divisions = 1) {
+    const vertices = new Map()
+    const edges = new Map()
+    const vertex = (grid) => {
+      const key = grid.join(',')
+      if (!vertices.has(key)) {
+        const point = grid.map((v, i) => size[i] * v / divisions)
+        vertices.set(key, { point, id: add(`VERTEX_POINT('',#${pt(point)})`) })
       }
+      return vertices.get(key)
+    }
+    const orientedEdge = (from, to) => {
+      const [a, b] = from.id < to.id ? [from, to] : [to, from]
+      const key = `${a.id}-${b.id}`
+      if (!edges.has(key)) {
+        const delta = b.point.map((v, i) => v - a.point[i])
+        const length = Math.hypot(...delta)
+        const vector = add(`VECTOR('',#${dir(delta.map((v) => v / length))},${num(length)})`)
+        const line = add(`LINE('',#${pt(a.point)},#${vector})`)
+        edges.set(key, add(`EDGE_CURVE('',#${a.id},#${b.id},#${line},.T.)`))
+      }
+      return add(`ORIENTED_EDGE('',*,*,#${edges.get(key)},${from === a ? '.T.' : '.F.'})`)
+    }
     const faces = []
-    const planeFaces = [
-      { n: [0, 0, -1], v: [0, 1, 3, 2] },
-      { n: [0, 0, 1], v: [4, 5, 7, 6] },
-      { n: [0, -1, 0], v: [0, 1, 5, 4] },
-      { n: [0, 1, 0], v: [2, 3, 7, 6] },
-      { n: [-1, 0, 0], v: [0, 2, 6, 4] },
-      { n: [1, 0, 0], v: [1, 3, 7, 5] }
-    ]
-    for (const f of planeFaces) {
-      // the corners in the order that runs counter-clockwise seen from outside (the normal points to the viewer)
-      let order = f.v
-      const [p0, p1, p2] = order.map((i) => V[i])
-      const cross = [(p1[1] - p0[1]) * (p2[2] - p0[2]) - (p1[2] - p0[2]) * (p2[1] - p0[1]), (p1[2] - p0[2]) * (p2[0] - p0[0]) - (p1[0] - p0[0]) * (p2[2] - p0[2]), (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0])]
-      if (cross[0] * f.n[0] + cross[1] * f.n[1] + cross[2] * f.n[2] < 0) order = [...order].reverse()
-      const oriented = order.map((a, i) => {
-        const b = order[(i + 1) % 4]
-        const e = edgeOf.get(`${Math.min(a, b)}-${Math.max(a, b)}`)
-        return add(`ORIENTED_EDGE('',*,*,#${e.id},${e.from === a ? '.T.' : '.F.'})`)
-      })
-      const loop = add(`EDGE_LOOP('',(${oriented.map((o) => `#${o}`).join(',')}))`)
-      const bound = add(`FACE_OUTER_BOUND('',#${loop},.T.)`)
-      const refX = Math.abs(f.n[0]) === 1 ? [0, 1, 0] : [1, 0, 0]
-      const plane = add(`PLANE('',#${axis(V[order[0]], f.n, refX)})`)
-      faces.push(add(`ADVANCED_FACE('',(#${bound}),#${plane},.T.)`))
+    for (const axisIndex of [2, 1, 0]) {
+      const u = (axisIndex + 1) % 3
+      const v = (axisIndex + 2) % 3
+      for (const sign of [-1, 1]) {
+        const normal = [0, 0, 0]
+        normal[axisIndex] = sign
+        for (let i = 0; i < divisions; i++) {
+          for (let j = 0; j < divisions; j++) {
+            const corners = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([x, y]) => {
+              const point = [0, 0, 0]
+              point[axisIndex] = sign > 0 ? divisions : 0
+              point[u] = x
+              point[v] = y
+              return vertex(point)
+            })
+            if (sign < 0) corners.reverse()
+            const oriented = corners.map((a, k) => orientedEdge(a, corners[(k + 1) % corners.length]))
+            const loop = add(`EDGE_LOOP('',(${oriented.map((id) => `#${id}`).join(',')}))`)
+            const bound = add(`FACE_OUTER_BOUND('',#${loop},.T.)`)
+            const refX = [0, 0, 0]
+            refX[u] = 1
+            const plane = add(`PLANE('',#${axis(corners[0].point, normal, refX)})`)
+            faces.push(add(`ADVANCED_FACE('',(#${bound}),#${plane},.T.)`))
+          }
+        }
+      }
     }
     const shell = add(`CLOSED_SHELL('',(${faces.map((f) => `#${f}`).join(',')}))`)
     return add(`MANIFOLD_SOLID_BREP('${name}',#${shell})`)
@@ -151,7 +162,7 @@ export function nestedStep(tree = NESTED_TREE) {
     const childReps = []
     let rep
     if (node.box) {
-      items.push(boxSolid(node.name, node.box.size))
+      items.push(boxSolid(node.name, node.box.size, node.box.divisions))
       rep = add(`ADVANCED_BREP_SHAPE_REPRESENTATION('${node.name}',(${items.map((i) => `#${i}`).join(',')}),#${ctx})`)
     } else {
       const kids = node.kids.map((k) => ({ k, ...product(k, node) }))
