@@ -52,6 +52,73 @@ function fixtures(dir) {
   }
 }
 
+function projectedCenter(canvas) {
+  const { camera, parts } = window.__h
+  const obj = parts.find((p) => p.obj.visible).obj
+  camera.updateMatrixWorld()
+  obj.updateWorldMatrix(true, false)
+  const point = obj.geometry.boundingBox.getCenter(obj.position.clone()).applyMatrix4(obj.matrixWorld).project(camera)
+  return { x: (point.x + 1) * canvas.clientWidth / 2, y: (1 - point.y) * canvas.clientHeight / 2 }
+}
+
+async function checkSiblingSelection(page, locale) {
+  await page.evaluate(() => window.__h.chrome.selectTabOf('parts'))
+  const blocks = await page.evaluate(() => {
+    const { rows } = window.__h
+    const rack = rows.findIndex((r) => r.group && r.name === 'Rack 1')
+    const blocks = []
+    for (let i = rack + 1; i < rows.length && rows[i].depth > rows[rack].depth; i++) {
+      if (rows[i].depth === rows[rack].depth + 1 && !rows[i].group && rows[i].name === 'Block') {
+        blocks.push({ row: i, mesh: rows[i].meshes[0] })
+      }
+    }
+    return blocks.slice(0, 2)
+  })
+  assert.equal(blocks.length, 2)
+  const stage = page.locator('#gl')
+  const path = page.locator('#selection-path')
+  const filter = page.locator('#filter')
+  const row = (n) => page.locator(`#parts .part[data-i="${blocks[n - 1].row}"]`)
+  const label = (n) => `Block (${n})`
+  const checkSelected = async (n) => {
+    assert.equal(await row(n).getAttribute('aria-selected'), 'true')
+    assert.equal(await path.textContent(), `${locale === 'de' ? 'Auswahl' : 'Selection'}: Workshop › Rack 1 › ${label(n)}`)
+    assert.ok((await page.locator('#sel-chip').textContent()).startsWith(`${label(n)} · `))
+  }
+  for (const n of [1, 2]) {
+    assert.equal(await row(n).locator('.nm').textContent(), label(n))
+    assert.equal(await row(n).and(page.getByRole('treeitem', { name: label(n), exact: true })).count(), 1)
+    const checkboxName = `${locale === 'de' ? 'Sichtbar' : 'Visible'}: ${label(n)}`
+    assert.equal(await row(n).getByRole('checkbox', { name: checkboxName, exact: true }).count(), 1)
+  }
+  for (const n of [1, 2]) {
+    const other = 3 - n
+    await filter.fill(label(n))
+    assert.equal(await row(other).count(), 0)
+    await row(n).focus()
+    await page.keyboard.press('Enter')
+    await checkSelected(n)
+    await page.locator('#b-isolate-selection').click()
+    const visible = await page.evaluate(() => window.__h.parts.flatMap((p, i) => p.obj.visible ? [i] : []))
+    assert.deepEqual(visible, [blocks[n - 1].mesh])
+    await filter.fill('')
+    await checkSelected(n)
+    assert.equal(await row(other).locator('.nm').textContent(), label(other))
+    assert.equal(await row(other).getAttribute('aria-selected'), 'false')
+    await page.locator('#b-focus-view').click()
+    await page.keyboard.press('f')
+    await page.keyboard.press('Escape')
+    assert.equal(await path.isHidden(), true)
+    await stage.click({ position: await stage.evaluate(projectedCenter) })
+    await checkSelected(n)
+    await page.keyboard.press('Enter')
+    assert.equal(await row(n).evaluate((el) => el === document.activeElement), true)
+    await page.locator('#b-show-all-parts').click()
+    assert.equal(await page.evaluate(() => window.__h.parts.filter((p) => p.obj.visible).length), 500)
+  }
+  console.log(`${locale.toUpperCase()}: Same-parent Block siblings keep their names and selection through filter, isolation and viewport picking`)
+}
+
 if (process.argv[2] === '--fixtures') {
   assert.ok(process.argv[3], 'Pass an existing output directory after --fixtures.')
   console.log(fixtures(process.argv[3]))
@@ -134,7 +201,9 @@ if (process.argv[2] === '--fixtures') {
     await page.locator('#b-pick').waitFor()
     await page.evaluate(() => {
       const { scene } = window.__h
-      scene.onAfterRender = () => {
+      window.renderSerial = 0
+      scene.onAfterRender = (activeRenderer) => {
+        const serial = ++window.renderSerial
         const meshes = new Set()
         let edgeCount = 0
         scene.traverseVisible((obj) => { if (obj.isMesh) meshes.add(obj) })
@@ -143,7 +212,8 @@ if (process.argv[2] === '--fixtures') {
           window.renderedMeshes = meshes
           window.renderedEdges = edgeCount
           window.renderedPolygonOffset = [...meshes].find((o) => o.geometry.index && o.material.isMeshStandardMaterial)?.material.polygonOffset
-        } else window.liveRenderedMeshes = meshes
+          window.firstMaterialHex = [...meshes].find((o) => o.geometry.index && o.material.isMeshStandardMaterial)?.material.color.getHexString()
+        } else window.liveRender = { meshes, serial, renderer: activeRenderer, context: activeRenderer.getContext(), rendererFrame: activeRenderer.info.render.frame }
       }
     })
     const renderFailure = async (file, fault) => {
@@ -157,6 +227,7 @@ if (process.argv[2] === '--fixtures') {
         const oldSelection = document.getElementById('selection-path').textContent
         const renderer = view.renderer
         const oldSurface = renderer.domElement
+        const serialBeforeFault = window.renderSerial
         const draw = renderer.render
         const dispose = renderer.dispose
         const oldInput = document.getElementById('gl')
@@ -215,8 +286,13 @@ if (process.argv[2] === '--fixtures') {
           const surfaceRetired = !oldSurface.isConnected && oldSurface.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
           const surfaceCount = document.querySelectorAll('.step-render-surface').length
           const sameInput = document.getElementById('gl') === oldInput
-          const oldPartsDrawn = oldParts.every((p) => !p.obj.visible || window.liveRenderedMeshes?.has(p.obj))
-          return { draws, callbackCalls, retirements, rendererReplaced, surfaceRetired, surfaceCount, sameInput, oldPartsDrawn,
+          const live = window.liveRender
+          const oldPartsDrawn = oldParts.every((p) => !p.obj.visible || live?.meshes.has(p.obj))
+          const replacementFrame = !!live && live.serial > serialBeforeFault && live.renderer === view.renderer &&
+            live.renderer !== renderer && live.context === view.renderer.getContext() && live.context !== gl &&
+            live.rendererFrame > 0
+          const association = { beforeSerial: serialBeforeFault, afterSerial: live?.serial, rendererFrame: live?.rendererFrame, replacementFrame }
+          return { draws, callbackCalls, retirements, rendererReplaced, surfaceRetired, surfaceCount, sameInput, oldPartsDrawn, association,
             created: created.size, disposed: disposed.size, sameParts, sameMeasurement, sameSelection, sameCamera }
         }
       }, fault)
@@ -236,7 +312,8 @@ if (process.argv[2] === '--fixtures') {
       if (fault === 'throw') {
         assert.equal(result.callbackCalls, 1)
         assert.equal(result.retirements, 1)
-        assert.ok(result.rendererReplaced && result.surfaceRetired && result.oldPartsDrawn)
+        assert.ok(result.rendererReplaced && result.surfaceRetired && result.oldPartsDrawn && result.association.replacementFrame)
+        console.log('Replacement frame', JSON.stringify(result.association))
       } else {
         assert.equal(result.retirements, 0)
         await page.locator('.step-render-surface').dispatchEvent('webglcontextrestored')
@@ -278,14 +355,7 @@ if (process.argv[2] === '--fixtures') {
     await stage.focus()
     await page.keyboard.press('f')
     await page.keyboard.press('Escape')
-    const position = await stage.evaluate((canvas) => {
-      const { camera, parts } = window.__h
-      const obj = parts.find((p) => p.obj.visible).obj
-      camera.updateMatrixWorld()
-      obj.updateWorldMatrix(true, false)
-      const point = obj.geometry.boundingBox.getCenter(obj.position.clone()).applyMatrix4(obj.matrixWorld).project(camera)
-      return { x: (point.x + 1) * canvas.clientWidth / 2, y: (1 - point.y) * canvas.clientHeight / 2 }
-    })
+    const position = await stage.evaluate(projectedCenter)
     await stage.click({ position })
     assert.match(await path.textContent(), /Machine › Cover › Pin/)
     await page.locator('#b-show-all-parts').click()
@@ -360,7 +430,7 @@ if (process.argv[2] === '--fixtures') {
     await open(files.large)
     await page.locator('#b-gate-cancel').waitFor()
     assert.equal(await page.locator('#quality').inputValue(), 'coarse')
-    assert.match(await page.locator('#gate-text').textContent(), /Konverter.*GB.*Normal/)
+    assert.match(await page.locator('#gate-text').textContent(), /Normal.*Konverter.*GB/)
     assert.equal(await page.locator('#b-gate-cancel').evaluate((el) => el === document.activeElement), true)
     await page.keyboard.press('Escape')
     await settled()
@@ -377,6 +447,7 @@ if (process.argv[2] === '--fixtures') {
     assert.equal(await page.evaluate(() => window.renderedEdges), 0)
     await manualEdgesFailure(true)
     console.log('Assembly first view', JSON.stringify(stats.at(-1)))
+    await checkSiblingSelection(page, 'de')
 
     await open(files.invalid)
     await page.locator('#drop-note').waitFor()
@@ -467,6 +538,39 @@ if (process.argv[2] === '--fixtures') {
     }
     console.log('DE: Edge changes between preparation and render agree with line geometry, polygon offset and the button in both directions')
 
+    const shadingResults = []
+    for (const [mode, expected] of [['solid', 'c8ccd2'], ['original', 'b9c0cb']]) {
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await page.evaluate((mode) => {
+        const request = window.requestAnimationFrame
+        window.pendingShading = null
+        window.requestAnimationFrame = (callback) => request.call(window, (time) => {
+          if (!window.pendingShading && document.documentElement.dataset.state === 'rendering') {
+            window.requestAnimationFrame = request
+            const select = document.getElementById('shading')
+            window.pendingShading = { before: select.value, now: mode }
+            select.value = mode
+            select.dispatchEvent(new Event('change', { bubbles: true }))
+          }
+          callback(time)
+        })
+      }, mode)
+      const count = stats.length + 1
+      await open(files.plate)
+      await expectLoaded(count, 'plate-120-50-6.step')
+      const actual = await page.evaluate(() => ({
+        pending: window.pendingShading,
+        firstHex: window.firstMaterialHex,
+        afterHex: window.__h.parts[0].obj.material.color.getHexString(),
+        selector: document.getElementById('shading').value,
+        state: window.__h.state.shading
+      }))
+      shadingResults.push({ mode, expected, ...actual,
+        passed: actual.pending?.before !== mode && actual.pending?.now === mode && actual.firstHex === expected &&
+          actual.afterHex === expected && actual.selector === mode && actual.state === mode })
+    }
+    console.log('Shading changes before first render', JSON.stringify(shadingResults))
+    assert.ok(shadingResults.every(({ passed }) => passed), 'Rendering and the selector must agree after each pending shading change')
     await page.close()
     const en = await browser.newPage({ viewport: { width: 1100, height: 850 } })
     const quality = []
@@ -489,6 +593,10 @@ if (process.argv[2] === '--fixtures') {
     assert.ok(quality[0].triangles < quality[1].triangles && quality[1].triangles < quality[2].triangles,
       'The curved fixture uses progressively more triangles')
     console.log('Quality measurements', JSON.stringify(quality.map(({ quality, triangles, readMs, buildMs, firstViewMs, converterMB }) => ({ quality, triangles, readMs, buildMs, firstViewMs, converterMB }))))
+    await en.locator('#file-input').setInputFiles(files.large)
+    await en.locator('#b-go').click()
+    await en.waitForFunction(() => document.documentElement.dataset.state === 'ok', null, { timeout: 120000 })
+    await checkSiblingSelection(en, 'en')
     assert.deepEqual(errors, [])
   } finally {
     try {

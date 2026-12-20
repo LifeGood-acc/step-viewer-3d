@@ -163,7 +163,7 @@ try {
     const originalFilter = await filter()
     check(/mm/.test(originalFilter.label), 'the size filter uses the length unit read from the file')
     const originalScale = await ev(`window.__h.parts[0].obj.parent.scale.x`)
-    await ev(`document.getElementById('tl-unit').value = 'cm'; document.getElementById('tl-convert').click()`)
+    await ev(`document.getElementById('tl-unit-to').value = 'cm'; document.getElementById('tl-convert').click()`)
     await waitFor(`document.documentElement.dataset.tools === 'idle' && !document.getElementById('tl-status').hidden`, 60000, 'unit conversion to finish')
     const convertedScale = await ev(`window.__h.parts[0].obj.parent.scale.x`)
     check(Math.abs(convertedScale - originalScale / 10) < 1e-8, 'the working copy was converted to centimeters')

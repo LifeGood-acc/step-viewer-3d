@@ -35,7 +35,7 @@ import { installMeasureInteraction } from './shared/measure-wire.js'
 import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
-import { fitDistance, summarizeParts, buildRows, buildBom, meshSignature, meshMeasures, meshExtent, bomExtraColumns, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, stepIsComplete, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
+import { fitDistance, summarizeParts, buildRows, labelSiblingRows, buildBom, meshSignature, meshMeasures, meshExtent, bomExtraColumns, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, stepIsComplete, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
 
 const $ = (id) => document.getElementById(id)
 const CONVERTER_FAILED = 'converter_failed' // the code the worker sends; the page says it in the person's language
@@ -310,6 +310,7 @@ function setHasModel(has) {
 let model = null
 let parts = [] // one per converter mesh: { obj, tris, verts, faces, name, orig, tint, visible }
 let rows = [] // list rows from the assembly tree
+let labeledRows = [] // same row indices and meshes, with distinct display names for siblings
 let partRows = [] // mesh index -> leaf row, independent of names and folding
 let bomMeshes = [] // per mesh: own name, B-rep faces, placement-independent numbers (for the parts list)
 const size = new THREE.Vector3()
@@ -359,6 +360,7 @@ function disposeModel() {
   allMaterials = new Set()
   parts = []
   rows = []
+  labeledRows = []
   partRows = []
   bomMeshes = []
   bomUnit = null
@@ -616,6 +618,7 @@ function prepareModel(msg, rec) {
     }
     if (fileBounds.isEmpty() || ![...fileBounds.min.toArray(), ...fileBounds.max.toArray()].every(Number.isFinite)) throw new Error(t('bad_coords'))
     const newRows = buildRows(msg.root, msg.meshes.map((m) => m.name), (n) => t('part_n', { n }))
+    const newLabeledRows = labelSiblingRows(newRows)
     const newPartRows = []
     newRows.forEach((row, i) => {
       if (!row.group) newPartRows[row.meshes[0]] ??= i
@@ -637,17 +640,8 @@ function prepareModel(msg, rec) {
     const up = ['y', 'z'].includes(restoredView?.up) ? restoredView.up : state.up
     const nextBox = up === 'z' ? fileBounds.clone().applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2)) : fileBounds.clone()
     const decorations = makeHelpers(nextBox, own)
-    const newMaterials = new Set(shading.shared)
-    const register = (m) => {
-      own(m)
-      newMaterials.add(m)
-    }
-    const shade = viewShading(restoredView) ?? state.shading
-    newParts.forEach((p, i) => {
-      newMaterials.add(p.orig)
-      p.obj.material = materialFor(p, i, shade, register)
-    })
-    return { group, newParts, newRows, newPartRows, newBom, newMaterials, decorations, nextBox, fileBounds, lightweight, keepCamera, restoredView, up, own, release, buildMs: performance.now() - startedAt }
+    const newMaterials = new Set([...shading.shared, ...newParts.map((p) => p.orig)])
+    return { group, newParts, newRows, newLabeledRows, newPartRows, newBom, newMaterials, decorations, nextBox, fileBounds, lightweight, keepCamera, restoredView, up, own, release, buildMs: performance.now() - startedAt }
   } catch (e) {
     release()
     throw e
@@ -668,15 +662,20 @@ function renderImport(next) {
   next.lineMat = edgeMat
   next.skipped = 0
   // User input can change the preference after conversion and before this animation frame.
-  // Use the same current option for the actual line geometry, materials and committed button state.
+  // Use the options for this frame for both the actual materials and the CAD lines.
+  const startedAt = performance.now()
+  const register = (m) => {
+    next.own(m)
+    next.newMaterials.add(m)
+  }
+  next.newParts.forEach((p, i) => { p.obj.material = materialFor(p, i, options, register) })
   if (showEdges) {
-    const edgeStartedAt = performance.now()
     next.lineMat ??= next.own(new THREE.LineBasicMaterial({ color: edgeColor() }))
     const preparedEdges = prepareEdges(next.newParts, next.lineMat, next.own)
     attachEdges(preparedEdges.entries)
     next.skipped = preparedEdges.skipped
-    next.buildMs += performance.now() - edgeStartedAt
   }
+  next.buildMs += performance.now() - startedAt
   const plane = new THREE.Plane()
   setClipPlane(plane, options, next.nextBox)
   const boundsSize = next.nextBox.getSize(new THREE.Vector3())
@@ -768,6 +767,7 @@ function commitModel({ prepared: next, msg, unit, rec, quality, readStartedAt, r
   lastStats = { quality, readMs: msg.ms, buildMs: next.buildMs, firstViewMs: fileReadMs + completedAt - readStartedAt, wasmMB: msg.wasmMB, fileBytes: rec.bytes.byteLength, name: rec.name, source: rec.source, incomplete: rec.incomplete }
   parts = next.newParts
   rows = next.newRows
+  labeledRows = next.newLabeledRows
   partRows = next.newPartRows
   bomMeshes = next.newBom
   allMaterials = next.newMaterials
@@ -1198,7 +1198,7 @@ function applyMaterialFlags() {
 function updateControls() {
   const c = controlsState({ kind: model ? 'mesh' : 'none', partCount: parts.length, step: true, shading: state.shading, selection: selRows.size })
   if (chrome) chrome.setFileKind(model ? 'mesh' : 'none')
-  if (chrome) chrome.update(c, { hasModel: !!model, kind: model ? 'mesh' : 'none', studioActive: !!(studioUi && studioUi.isActive()), selectedName: selectedRow >= 0 && rows[selectedRow] ? rows[selectedRow].name : null })
+  if (chrome) chrome.update(c, { hasModel: !!model, kind: model ? 'mesh' : 'none', studioActive: !!(studioUi && studioUi.isActive()), selectedName: labeledRows[selectedRow]?.name ?? null })
   refreshSelectionActions()
   syncMeasureBar()
   const tint = $('l-color')
@@ -1207,10 +1207,10 @@ function updateControls() {
 }
 
 // ---------- parts list ----------
-function materialFor(p, i, shade = state.shading, register = (m) => allMaterials.add(m)) {
+function materialFor(p, i, { shading: shade, tint } = state, register = (m) => allMaterials.add(m)) {
   const sh = shading.forPart(shade, p, register)
   if (sh) return sh
-  if (!state.tint) return p.orig
+  if (!tint) return p.orig
   if (!p.tint) {
     p.tint = p.orig.clone()
     register(p.tint)
@@ -1245,7 +1245,7 @@ const tree = createPartTree({
   filter: $('filter'),
   count: $('part-count'),
   note: () => $('parts-note'),
-  getRows: () => rows,
+  getRows: () => labeledRows,
   getPart: (k) => treeView(parts[k]),
   swatch: rowSwatch,
   searchText: (r) => r.name,
@@ -1474,12 +1474,12 @@ function isolateSelected(all) {
 }
 
 function refreshSelectionActions() {
-  const row = rows[selectedRow]
+  const row = labeledRows[selectedRow]
   $('b-isolate-selection').disabled = !row
   $('b-focus-view').disabled = !row
   $('selection-path').hidden = !row
   $('selection-path').textContent = row
-    ? t('selection_path', { path: [...ancestors(rows, selectedRow).reverse(), selectedRow].map((i) => rows[i].name).join(' › ') })
+    ? t('selection_path', { path: [...ancestors(labeledRows, selectedRow).reverse(), selectedRow].map((i) => labeledRows[i].name).join(' › ') })
     : ''
 }
 
@@ -2574,7 +2574,7 @@ partCard = initPartCard({
   fmtLen: F.len,
   fmtVol: (v, u) => F.vol(v, u),
   fmtArea: (v, u) => F.area(v, u),
-  getSelection: () => ({ indices: selectedIndices(), label: selRows.size === 1 && rows[selectedRow] ? rows[selectedRow].name : null }),
+  getSelection: () => ({ indices: selectedIndices(), label: selRows.size === 1 ? labeledRows[selectedRow]?.name ?? null : null }),
   clear: () => selectRow(-1, false),
   fit: () => fitView(),
   isolate: () => isolateSelected(false),
@@ -2598,7 +2598,7 @@ partCard = initPartCard({
     }
     return inside > 0 && inside < 8
   },
-  describe: (i) => ({ name: parts[i].name || rows.find((r) => r.meshes.length === 1 && r.meshes[0] === i)?.name, colour: rowSwatch({ meshes: [i] }), colourSrc: 'derived' }), // the colour shown (the converter's, or the viewer's own grey)
+  describe: (i) => ({ name: labeledRows[partRows[i]]?.name || parts[i].name, colour: rowSwatch({ meshes: [i] }), colourSrc: 'derived' }), // the colour shown (the converter's, or the viewer's own grey)
   prefs: { get: (k) => prefs[k], set: (k, v) => ((prefs[k] = v), savePrefs()) }
 })
 setHasModel(false)

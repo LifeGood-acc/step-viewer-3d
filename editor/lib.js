@@ -579,6 +579,43 @@ export function buildRows(root, meshNames, partName) {
   return rows
 }
 
+/** Labels for the complete tree, with stable suffixes for repeated names under the same parent. */
+export function labelSiblingRows(rows) {
+  const parents = []
+  const siblings = new Map()
+  rows.forEach((row, i) => {
+    const parent = row.depth === 0 ? -1 : parents[row.depth - 1]
+    parents[row.depth] = i
+    if (!siblings.has(parent)) siblings.set(parent, [])
+    siblings.get(parent).push(i)
+  })
+
+  const labeled = rows.slice()
+  for (const indices of siblings.values()) {
+    const counts = new Map()
+    for (const i of indices) {
+      const { name } = rows[i]
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+    const used = new Set(counts.keys())
+    // Reserve all original names, including any that already end in a numeric suffix.
+    const numbers = new Map()
+    for (const i of indices) {
+      const row = rows[i]
+      if (counts.get(row.name) === 1) continue
+      let n = numbers.get(row.name) ?? 0
+      let name
+      do {
+        name = `${row.name} (${++n})`
+      } while (used.has(name))
+      numbers.set(row.name, n)
+      used.add(name)
+      labeled[i] = { ...row, name, src: 'derived' }
+    }
+  }
+  return labeled
+}
+
 // ---------- parts list (CSV) ----------
 // The converter (occt-import-js) gives no STEP product id and no instance id: every placed part is its own mesh, already moved to its
 // place. So "the same part" is decided from what is stable across placements: the part's own name, the number of B-rep faces,

@@ -7,7 +7,7 @@ import { KEYMAP, VIEW_NAMES } from '../editor/shared/keymap.js'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { summarizeParts, fitDistance, STRINGS, makeT, makeFormat, niceStep, partHue, pickLocale, detectStepUnit, planUnit, buildRows, converterParams, QUALITY, memoryEstimateGB, WARN_BYTES, looksLikeStep, stepIsComplete, isStartText, extOf, pickFile, SUPPORTED_EXT, HARD_MAX_BYTES, stateLine, presetDirection, PRESETS, clipPlane, fileAxisToView, measureInfo, meshSignature, buildBom, csvField, csvSeparator, bomCsv, csvBytes, bomFileName } from '../editor/lib.js'
+import { summarizeParts, fitDistance, STRINGS, makeT, makeFormat, niceStep, partHue, pickLocale, detectStepUnit, planUnit, buildRows, labelSiblingRows, converterParams, QUALITY, memoryEstimateGB, WARN_BYTES, looksLikeStep, stepIsComplete, isStartText, extOf, pickFile, SUPPORTED_EXT, HARD_MAX_BYTES, stateLine, presetDirection, PRESETS, clipPlane, fileAxisToView, measureInfo, meshSignature, buildBom, csvField, csvSeparator, bomCsv, csvBytes, bomFileName } from '../editor/lib.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -404,6 +404,23 @@ test('parts list: it works on the rows of a real tree', () => {
   const rows = buildRows(root, ['Pin', 'Pin'], (n) => 'Part ' + n)
   const meshes = [mesh('Pin', 1, fan(6)), mesh('Pin', 1, fan(6, { dy: 8 }))]
   assert.deepEqual(buildBom(rows, meshes), [{ path: 'Top / Sub', name: 'Pin', count: 2 }])
+})
+
+test('assembly labels number duplicate siblings separately and keep the original parts list', () => {
+  const rows = [
+    group(0, 'Rack', [0, 1, 2]), leaf(1, 'Block', 0), leaf(1, 'Block (1)', 1), leaf(1, 'Block', 2),
+    group(0, 'Rack', [3, 4]), leaf(1, 'Block', 3), leaf(1, 'Block', 4)
+  ]
+  const labeled = labelSiblingRows(rows)
+  assert.deepEqual(labeled.map((r) => r.name), ['Rack (1)', 'Block (2)', 'Block (1)', 'Block (3)', 'Rack (2)', 'Block (1)', 'Block (2)'])
+  assert.deepEqual(labeled.map((r) => r.meshes), rows.map((r) => r.meshes))
+  assert.equal(labeled[1].src, 'derived')
+  assert.equal(labeled[2], rows[2])
+  const meshes = rows.filter((r) => !r.group).map((r) => mesh(r.name, 1, fan(6)))
+  assert.deepEqual(buildBom(rows, meshes), [
+    { path: 'Rack', name: 'Block', count: 4 },
+    { path: 'Rack', name: 'Block (1)', count: 1 }
+  ])
 })
 
 test('CSV field: separators, quotes, line breaks and umlauts', () => {
