@@ -22,4 +22,6 @@ body { --orca-ring: var(--on-text); }
 .msg.err.retained { pointer-events: none; }
 .step-part-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 4px 8px; }
 #selection-path { overflow-wrap: anywhere; }
+.step-render-surface { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+body:not(.stage-card) #gl:focus-visible + .step-render-surface { outline: 2px solid var(--orca-ring, var(--on)); outline-offset: -2px; }
 

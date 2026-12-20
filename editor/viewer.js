@@ -98,15 +98,39 @@ $('up').value = state.up
 // ---------- renderer / scene ----------
 const canvas = $('gl')
 let renderer
+let surfaceListeners
+let failedRenderer = null
+let changingRenderer = false
+function createRenderer() {
+  const surface = document.createElement('canvas')
+  surface.className = 'step-render-surface'
+  surface.setAttribute('aria-hidden', 'true')
+  const next = new THREE.WebGLRenderer({ canvas: surface, antialias: true, alpha: true, powerPreference: 'high-performance' })
+  next.localClippingEnabled = true
+  next.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+  const render = next.render
+  next.render = function (...args) {
+    if (renderer !== next || failedRenderer === next) throw new Error(t('gl_unavailable'))
+    try {
+      return render.apply(next, args)
+    } catch (e) {
+      // Three can leave both private render stacks populated when a callback throws.
+      failedRenderer = next
+      queueMicrotask(() => {
+        if (renderer === next && failedRenderer === next) recoverRenderSurface()
+      })
+      throw e
+    }
+  }
+  return next
+}
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' }) // alpha: a PNG with a transparent background
+  renderer = createRenderer()
 } catch (e) {
   setStateAttr('error')
   setMsg(t('gl_unavailable'), true)
   throw new Error('WebGL is not available') // nothing can be drawn; the message above is what the person sees
 }
-renderer.localClippingEnabled = true
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
 const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000)
 camera.up.set(0, 1, 0)
@@ -143,20 +167,20 @@ scene.add(helpers)
 // "Mesh over the surface": a line object per mesh, in the helpers (not in the model: exports and part numbers never see it)
 const meshOver = createMeshOverlay({ THREE, parent: helpers, getMeshes: () => (renderCandidate?.newParts ?? parts).flatMap((p) => { const r = []; if (p.obj) p.obj.traverse((o) => o.isMesh && r.push(o)); return r }) })
 meshOver.install(scene)
-if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, get exportCtx() { return exportCtx }, get smallFilter() { return smallFilter }, viewFrame: () => viewFrame() }) // test tooling only
+if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ get renderer() { return renderer }, scene, camera, controls, get partCard() { return partCard }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, get exportCtx() { return exportCtx }, get smallFilter() { return smallFilter }, viewFrame: () => viewFrame() }) // test tooling only
 
 // A lost WebGL context (GPU reset, too many contexts) is recoverable: three.js re-uploads what it needs after restore.
 let glLost = false
 let contextLosses = 0
-const contextUnavailable = () => glLost || renderer.getContext().isContextLost()
-canvas.addEventListener('webglcontextlost', (e) => {
+const contextUnavailable = () => !renderer || glLost || renderer.getContext().isContextLost()
+function onContextLost(e) {
   e.preventDefault()
   glLost = true
   contextLosses++
   if (renderCandidate) return // the import reports the failure after it has restored the old scene
   setMsg(t('gl_lost'), true)
-})
-canvas.addEventListener('webglcontextrestored', () => {
+}
+function onContextRestored() {
   glLost = false
   if (studioUi) studioUi.refresh()
   if (document.documentElement.dataset.state === 'context-lost') {
@@ -168,24 +192,79 @@ canvas.addEventListener('webglcontextrestored', () => {
     else setMsg(t('waiting'))
   }
   requestRender()
-})
+}
+function mountRenderer() {
+  const surface = renderer.domElement
+  surfaceListeners = new AbortController()
+  surface.addEventListener('webglcontextlost', onContextLost, { signal: surfaceListeners.signal })
+  surface.addEventListener('webglcontextrestored', onContextRestored, { signal: surfaceListeners.signal })
+  canvas.after(surface)
+}
+mountRenderer()
+
+function retireRenderer() {
+  const retired = renderer
+  if (!retired) return
+  surfaceListeners?.abort()
+  // Release per-material renderer listeners while retaining the CPU-side materials for the replacement.
+  const liveMaterials = new Set([...allMaterials, edgeMat])
+  scene.traverse((object) => {
+    for (const material of [].concat(object.material || [])) liveMaterials.add(material)
+  })
+  renderer = null
+  failedRenderer = null
+  retired.domElement.remove()
+  try {
+    for (const material of liveMaterials) material?.dispose()
+  } finally {
+    try { retired.dispose() } finally { retired.forceContextLoss() }
+  }
+}
+
+function recoverRenderSurface() {
+  changingRenderer = true
+  try {
+    const spinPose = spinRoot.matrix.clone()
+    removeStudio()
+    retireRenderer()
+    renderer = createRenderer()
+    glLost = false
+    mountRenderer()
+    initializeStudio()
+    // Keep the pose of the last turntable frame. The old animation owns the retired renderer.
+    if (!spinRoot.matrixAutoUpdate) {
+      spinRoot.matrix.copy(spinPose)
+      spinRoot.matrixWorldNeedsUpdate = true
+    }
+    resize()
+    renderer.render(scene, camera)
+    return true
+  } catch {
+    removeStudio()
+    retireRenderer()
+    setMsg(t('gl_unavailable'), true)
+    return false
+  } finally {
+    changingRenderer = false
+  }
+}
 // Free GPU memory and stop the converter when the tab closes or the editor is replaced.
 window.addEventListener('pagehide', () => {
-  if (studioUi) studioUi.studio.dispose()
+  removeStudio()
   stopJob()
   dropWorker(warm)
   disposeModel()
   clearHelpers()
   for (const material of shading.shared) material.dispose()
   edgeMat?.dispose()
-  renderer.dispose()
+  retireRenderer()
 })
 
 let wantRender = false
 let pendingFrame = null
 let renderCandidate = null
 function requestRender() {
-  if (wantRender || (glLost && !pendingFrame)) return
+  if (changingRenderer || wantRender || (contextUnavailable() && !pendingFrame)) return
   wantRender = true
   requestAnimationFrame(() => {
     wantRender = false
@@ -194,7 +273,11 @@ function requestRender() {
       pendingFrame = null
       finishImport(frame)
     } else if (!contextUnavailable()) {
-      renderer.render(scene, camera)
+      try {
+        renderer.render(scene, camera)
+      } catch {
+        recoverRenderSurface()
+      }
     }
     viewFrame()
   })
@@ -212,7 +295,7 @@ function resize() {
   const w = Math.max(1, s.clientWidth)
   const h = Math.max(1, s.clientHeight)
   viewH = h
-  renderer.setSize(w, h, false)
+  renderer?.setSize(w, h, false)
   camera.aspect = w / h
   camera.updateProjectionMatrix()
   requestRender()
@@ -564,16 +647,7 @@ function prepareModel(msg, rec) {
       newMaterials.add(p.orig)
       p.obj.material = materialFor(p, i, shade, register)
     })
-    let lineMat = edgeMat
-    let skipped = 0
-    const preferredEdges = typeof restoredView?.edges === 'boolean' ? restoredView.edges : state.edges
-    if (!lightweight && preferredEdges) {
-      lineMat ??= own(new THREE.LineBasicMaterial({ color: edgeColor() }))
-      const preparedEdges = prepareEdges(newParts, lineMat, own)
-      attachEdges(preparedEdges.entries)
-      skipped = preparedEdges.skipped
-    }
-    return { group, newParts, newRows, newPartRows, newBom, newMaterials, decorations, nextBox, fileBounds, lineMat, skipped, lightweight, keepCamera, restoredView, up, release, buildMs: performance.now() - startedAt }
+    return { group, newParts, newRows, newPartRows, newBom, newMaterials, decorations, nextBox, fileBounds, lightweight, keepCamera, restoredView, up, own, release, buildMs: performance.now() - startedAt }
   } catch (e) {
     release()
     throw e
@@ -590,6 +664,19 @@ function renderImport(next) {
   const { grid, axes, box } = next.decorations
   const options = { ...state, ...viewOptions(next.restoredView), up: next.up }
   const showEdges = options.edges && !next.lightweight
+  next.edgePreference = options.edges
+  next.lineMat = edgeMat
+  next.skipped = 0
+  // User input can change the preference after conversion and before this animation frame.
+  // Use the same current option for the actual line geometry, materials and committed button state.
+  if (showEdges) {
+    const edgeStartedAt = performance.now()
+    next.lineMat ??= next.own(new THREE.LineBasicMaterial({ color: edgeColor() }))
+    const preparedEdges = prepareEdges(next.newParts, next.lineMat, next.own)
+    attachEdges(preparedEdges.entries)
+    next.skipped = preparedEdges.skipped
+    next.buildMs += performance.now() - edgeStartedAt
+  }
   const plane = new THREE.Plane()
   setClipPlane(plane, options, next.nextBox)
   const boundsSize = next.nextBox.getSize(new THREE.Vector3())
@@ -629,12 +716,16 @@ function renderImport(next) {
     renderCandidate = null
     setSceneMaterialFlags(allMaterials, edgeMat, state, clipPlane3, edgesEnabled())
     setMeshOverlay(state, clipPlane3)
-    if (studioUi && !contextUnavailable()) studioUi.refresh()
+    if (studioUi && !failedRenderer && !contextUnavailable()) studioUi.refresh()
   }
 }
 
 function finishImport(frame) {
   const { prepared } = frame
+  if (!renderer && !recoverRenderSurface()) {
+    prepared.release()
+    return reject(t('gl_unavailable'))
+  }
   const lossCount = contextLosses
   let completedAt
   try {
@@ -649,14 +740,18 @@ function finishImport(frame) {
 function rejectFrame(prepared, message) {
   prepared.release()
   reject(message)
+  if (failedRenderer) {
+    if (!recoverRenderSurface()) reject(t('gl_unavailable'))
+    return
+  }
   if (!contextUnavailable()) {
     // A render can fail after modifying the drawing buffer. Redraw the retained scene before returning to the browser.
     try {
-      renderer.resetState()
-      renderer.setRenderTarget(null)
       renderer.shadowMap.needsUpdate = true
       renderer.render(scene, camera)
-    } catch { /* the retained model can be drawn on the next interaction */ }
+    } catch {
+      if (!recoverRenderSurface()) reject(t('gl_unavailable'))
+    }
   }
   if (contextUnavailable()) setStateAttr('context-lost')
 }
@@ -664,6 +759,8 @@ function rejectFrame(prepared, message) {
 function commitModel({ prepared: next, msg, unit, rec, quality, readStartedAt, restoreFocus }, completedAt) {
   const fileReadMs = rec === displayed ? 0 : rec.fileReadMs
   if (studioUi) studioUi.studio.spin.stop()
+  spinRoot.matrix.identity()
+  spinRoot.matrixWorldNeedsUpdate = true
   disposeModel()
   model = next.group
   modelRoot.add(model)
@@ -687,6 +784,7 @@ function commitModel({ prepared: next, msg, unit, rec, quality, readStartedAt, r
   bomDiag = diag
   tree.reset()
   if (next.restoredView) applyViewOptions(next.restoredView)
+  state.edges = next.edgePreference
   installHelpers(next.decorations)
   const restoredCamera = next.restoredView && restoreViewCamera(next.restoredView)
   if (!restoredCamera && !next.keepCamera) resetView()
@@ -1652,9 +1750,9 @@ $('b-bom-csv').onclick = async () => {
 }
 // The quick path: the current view as a PNG, as it is shown (with the background), saved straight away.
 $('b-shot').onclick = async () => {
-  if (!model || glLost) return
+  if (!model || contextUnavailable()) return
   try {
-    const r = await renderPng({ renderer, scene, camera, canvas, helpers, size: 0, transparent: false, overlay: measure })
+    const r = await renderPng({ renderer, scene, camera, canvas: renderer.domElement, helpers, size: 0, transparent: false, overlay: measure })
     await saveBytes(suggestName(lastStats && lastStats.name, 'png'), 'image/png', r.bytes)
   } catch {
     flash(t('save_failed'))
@@ -2329,7 +2427,7 @@ const exportCtx = {
   locale,
   plain: true, // a converted CAD model: no textures, point clouds or slicer data
   hasModel: () => !!model,
-  glLost: () => glLost,
+  glLost: contextUnavailable,
   currentName: () => (lastStats && lastStats.name) || '',
   nextFrame: () => new Promise((r) => requestAnimationFrame(() => r())),
   counts: exportCounts,
@@ -2338,7 +2436,7 @@ const exportCtx = {
   buildCompressed: buildCompressedCopy,
   originalBytes: () => (lastStats && lastStats.fileBytes) || 0,
   gltfScale: () => ({ k: unitInfo.short !== 'm' && UNIT_METERS[unitInfo.short] ? UNIT_METERS[unitInfo.short] : 1, unit: unitInfo.short }),
-  view: () => ({ renderer, scene, camera, controls, canvas, helpers, overlay: measure, spinner: studioUi && studioUi.isActive() ? studioUi.studio.spin : null }),
+  view: () => ({ renderer, scene, camera, controls, canvas: renderer?.domElement, helpers, overlay: measure, spinner: studioUi && studioUi.isActive() ? studioUi.studio.spin : null }),
   resize,
   requestRender,
   saveBytes
@@ -2395,48 +2493,72 @@ toolsUi = initToolsUi({
   fmtLen: F.len,
   fmtVol: (v, u) => F.vol(v, u),
   fmtArea: (v, u) => F.area(v, u),
-  view: () => ({ renderer, scene, camera, canvas, helpers }),
+  view: () => ({ renderer, scene, camera, canvas: renderer?.domElement, helpers }),
   resize,
   nextFrame: () => new Promise((r) => requestAnimationFrame(() => r()))
 })
-studioUi = initStudioUi({
-  t,
-  prefs: () => prefs,
-  savePrefs,
-  hasModel: () => !!model,
-  insertBefore: 'studio-anchor',
-  afterApply: () => {
-    // a look chosen from the tiles shows its own background again; editing a light or the floor leaves a chosen background alone
-    const preset = studioUiRef ? studioUiRef.studio.state.preset : null
-    if (preset && preset !== 'custom' && preset !== lastPreset && bgModel.mode !== 'look') setBackground('look')
-    if (preset && preset !== 'custom') lastPreset = preset
-    refreshBg() // the background and the Studio button follow the look
-    if (syncLooks) syncLooks()
-  },
-  beforeSpin: clearMeasure,
-  studioCtx: {
-    scene,
-    camera,
-    renderer,
-    controls,
-    canvas,
-    spinRoot,
-    get modelRoot() { return renderCandidate?.group ?? modelRoot },
-    baseLights: [hemisphere, headlight],
-    getBox: () => renderCandidate?.nextBox ?? boundsBox,
-    getStats: () => {
-      const sm = summarizeParts(renderCandidate?.newParts ?? parts)
-      return { tris: sm.tris, points: 0, splat: false }
-    },
-    requestRender
+function removeStudio() {
+  const section = $('studio-sec')
+  const background = $('st-bgmode-row')
+  if (section && background && section.contains(background)) $('studio-anchor').before(background)
+  $('st-reset')?.remove()
+  section?.remove()
+  const studio = studioUi?.studio
+  const group = studio?.group ?? scene.children.find((object) => object.name === 'studio')
+  studio?.dispose()
+  if (group) {
+    scene.remove(group)
+    group.traverse((object) => {
+      object.geometry?.dispose()
+      object.material?.dispose()
+      object.shadow?.dispose()
+    })
   }
-})
-studioUiRef = studioUi
-syncLooks = chrome.decorateStudio() // look tiles over the list, the details one level down
-lastPreset = studioUi.studio.state.preset
-$('studio-sec').addEventListener('toggle', () => {
-  if (!$('studio-sec').open) $('studio-sec').open = true // the section has no heading to open it again
-})
+  scene.environment = null
+  studioUi = studioUiRef = syncLooks = null
+}
+
+function initializeStudio() {
+  studioUi = initStudioUi({
+    t,
+    prefs: () => prefs,
+    savePrefs,
+    hasModel: () => !!model,
+    insertBefore: 'studio-anchor',
+    afterApply: () => {
+      // a look chosen from the tiles shows its own background again; editing a light or the floor leaves a chosen background alone
+      const preset = studioUiRef ? studioUiRef.studio.state.preset : null
+      if (preset && preset !== 'custom' && preset !== lastPreset && bgModel.mode !== 'look') setBackground('look')
+      if (preset && preset !== 'custom') lastPreset = preset
+      refreshBg() // the background and the Studio button follow the look
+      if (syncLooks) syncLooks()
+    },
+    beforeSpin: clearMeasure,
+    studioCtx: {
+      scene,
+      camera,
+      renderer,
+      controls,
+      canvas,
+      spinRoot,
+      get modelRoot() { return renderCandidate?.group ?? modelRoot },
+      baseLights: [hemisphere, headlight],
+      getBox: () => renderCandidate?.nextBox ?? boundsBox,
+      getStats: () => {
+        const sm = summarizeParts(renderCandidate?.newParts ?? parts)
+        return { tris: sm.tris, points: 0, splat: false }
+      },
+      requestRender
+    }
+  })
+  studioUiRef = studioUi
+  syncLooks = chrome.decorateStudio()
+  lastPreset = studioUi.studio.state.preset
+  const section = $('studio-sec')
+  section.addEventListener('toggle', () => { section.open = true })
+  refreshBg()
+}
+initializeStudio()
 $('parts').title = t('tip_selection')
 partCard = initPartCard({
   t,

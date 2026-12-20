@@ -133,13 +133,17 @@ if (process.argv[2] === '--fixtures') {
     await page.goto(`http://127.0.0.1:${port}/h/index.html?nodoc=1&lang=de`)
     await page.locator('#b-pick').waitFor()
     await page.evaluate(() => {
-      const { renderer } = window.__h
-      const render = renderer.render
-      renderer.render = function (scene, camera) {
-        render.call(this, scene, camera)
+      const { scene } = window.__h
+      scene.onAfterRender = () => {
         const meshes = new Set()
+        let edgeCount = 0
         scene.traverseVisible((obj) => { if (obj.isMesh) meshes.add(obj) })
-        if (document.documentElement.dataset.state === 'rendering') window.renderedMeshes = meshes
+        scene.traverseVisible((obj) => { if (obj.isLineSegments && obj.parent.isMesh) edgeCount++ })
+        if (document.documentElement.dataset.state === 'rendering') {
+          window.renderedMeshes = meshes
+          window.renderedEdges = edgeCount
+          window.renderedPolygonOffset = [...meshes].find((o) => o.geometry.index && o.material.isMeshStandardMaterial)?.material.polygonOffset
+        } else window.liveRenderedMeshes = meshes
       }
     })
     const renderFailure = async (file, fault) => {
@@ -152,14 +156,23 @@ if (process.argv[2] === '--fixtures') {
         const oldMeasure = view.measure.store.selected()
         const oldSelection = document.getElementById('selection-path').textContent
         const renderer = view.renderer
+        const oldSurface = renderer.domElement
         const draw = renderer.render
+        const dispose = renderer.dispose
+        const oldInput = document.getElementById('gl')
         const gl = renderer.getContext()
         const isLost = gl.isContextLost
         const setAttribute = BufferGeometry.prototype.setAttribute
         const created = new Set()
         const disposed = new Set()
         let draws = 0
+        let callbackCalls = 0
+        let retirements = 0
         let lose = false
+        renderer.dispose = function () {
+          retirements++
+          return dispose.call(this)
+        }
         BufferGeometry.prototype.setAttribute = function (name, value) {
           if (name === 'position' && /\b(makePart|makeHelpers|prepareEdges)\b/.test(new Error().stack)) {
             created.add(this)
@@ -174,12 +187,22 @@ if (process.argv[2] === '--fixtures') {
         renderer.render = function (...args) {
           if (document.documentElement.dataset.state !== 'rendering') return draw.apply(this, args)
           draws++
+          if (fault === 'throw') {
+            const published = new Set(oldParts.map((p) => p.obj))
+            let target
+            args[0].traverseVisible((o) => { if (!target && o.isMesh && o.material.isMeshStandardMaterial && !published.has(o)) target = o })
+            if (!target) throw new Error('test: could not find the mesh to instrument')
+            target.onBeforeRender = () => {
+              callbackCalls++
+              throw new Error('test: import mesh onBeforeRender failed')
+            }
+          }
           draw.apply(this, args)
           if (fault === 'after') lose = true
-          if (fault === 'throw') throw new Error('test: first renderer call failed')
         }
         window.endRenderFailure = () => {
           renderer.render = draw
+          renderer.dispose = dispose
           gl.isContextLost = isLost
           BufferGeometry.prototype.setAttribute = setAttribute
           const sameParts = view.parts === oldParts
@@ -188,20 +211,35 @@ if (process.argv[2] === '--fixtures') {
             measurements.every((m, i) => m === oldMeasures[i])
           const sameSelection = document.getElementById('selection-path').textContent === oldSelection
           const sameCamera = JSON.stringify(view.camera.position.toArray()) === JSON.stringify(oldCamera)
-          return { draws, created: created.size, disposed: disposed.size, sameParts, sameMeasurement, sameSelection, sameCamera }
+          const rendererReplaced = view.renderer !== renderer && view.renderer.getContext() !== gl
+          const surfaceRetired = !oldSurface.isConnected && oldSurface.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+          const surfaceCount = document.querySelectorAll('.step-render-surface').length
+          const sameInput = document.getElementById('gl') === oldInput
+          const oldPartsDrawn = oldParts.every((p) => !p.obj.visible || window.liveRenderedMeshes?.has(p.obj))
+          return { draws, callbackCalls, retirements, rendererReplaced, surfaceRetired, surfaceCount, sameInput, oldPartsDrawn,
+            created: created.size, disposed: disposed.size, sameParts, sameMeasurement, sameSelection, sameCamera }
         }
       }, fault)
       await open(file)
       await page.locator('#drop-note').waitFor()
-      assert.match(await page.locator('#drop-note').textContent(), fault === 'throw' ? /first renderer call failed/ : /Grafikkontext/)
+      assert.match(await page.locator('#drop-note').textContent(), fault === 'throw' ? /import mesh onBeforeRender failed/ : /Grafikkontext/)
       const result = await page.evaluate(() => window.endRenderFailure())
       assert.equal(result.draws, fault === 'before' ? 0 : 1)
       assert.ok(result.created > 0)
       assert.equal(result.disposed, result.created)
       assert.ok(result.sameParts && result.sameMeasurement && result.sameSelection && result.sameCamera)
+      assert.equal(result.surfaceCount, 1)
+      assert.equal(result.sameInput, true)
+      assert.equal(await page.locator('#studio-sec').count(), 1)
+      assert.equal(await page.locator('#st-bgmode-row').count(), 1)
       assert.equal(await page.locator('#busy').isHidden(), true)
-      if (fault !== 'throw') {
-        await stage.dispatchEvent('webglcontextrestored')
+      if (fault === 'throw') {
+        assert.equal(result.callbackCalls, 1)
+        assert.equal(result.retirements, 1)
+        assert.ok(result.rendererReplaced && result.surfaceRetired && result.oldPartsDrawn)
+      } else {
+        assert.equal(result.retirements, 0)
+        await page.locator('.step-render-surface').dispatchEvent('webglcontextrestored')
         await settled()
       }
     }
@@ -298,14 +336,26 @@ if (process.argv[2] === '--fixtures') {
     await page.keyboard.press('Escape')
     console.log('DE: A late edge failure preserves model, measurement and selection and disposes staged geometry')
 
-    for (const fault of ['throw', 'before', 'after']) {
+    for (const fault of ['throw', 'throw', 'throw', 'before', 'after']) {
       await renderFailure(files.plate, fault)
       assert.equal(stats.length, 1)
       assert.equal(await visible(), 8)
       assert.equal(await pins.last().getAttribute('aria-selected'), 'true')
       await page.keyboard.press('Escape')
     }
-    console.log('DE: First render failure and loss on either side of render preserve the live scene and report no new success')
+    await page.locator('#st-preset').evaluate((select) => {
+      select.value = 'product_white'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await renderFailure(files.plate, 'throw')
+    assert.equal(stats.length, 1)
+    assert.equal(await page.locator('#st-preset').inputValue(), 'product_white')
+    await page.keyboard.press('Escape')
+    await page.locator('#st-preset').evaluate((select) => {
+      select.value = 'original'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    console.log('DE: Repeated errors inside render replace the renderer and preserve the model, including with a Studio look')
 
     await open(files.large)
     await page.locator('#b-gate-cancel').waitFor()
@@ -324,6 +374,7 @@ if (process.argv[2] === '--fixtures') {
     assert.equal(stats.at(-1).quality, 'coarse')
     assert.equal(await page.locator('#b-edges').getAttribute('aria-pressed'), 'false')
     assert.equal(await page.evaluate(() => window.__h.state.edges), true)
+    assert.equal(await page.evaluate(() => window.renderedEdges), 0)
     await manualEdgesFailure(true)
     console.log('Assembly first view', JSON.stringify(stats.at(-1)))
 
@@ -380,6 +431,41 @@ if (process.argv[2] === '--fixtures') {
     assert.equal(await page.locator('#b-edges').getAttribute('aria-pressed'), 'true')
     assert.equal(await page.evaluate(() => window.__h.parts.every((p) => p.edgeObj?.visible)), true)
     console.log('DE: The converter acknowledged read, its worker terminated on cancel, and the same file reopened')
+
+    for (const enabled of [false, true]) {
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await page.evaluate((enabled) => {
+        const request = window.requestAnimationFrame
+        window.changedPendingEdges = false
+        window.requestAnimationFrame = (callback) => request.call(window, (time) => {
+          if (!window.changedPendingEdges && document.documentElement.dataset.state === 'rendering') {
+            window.requestAnimationFrame = request
+            const button = document.getElementById('b-edges')
+            if (button.getAttribute('aria-pressed') === String(enabled)) throw new Error('test: expected the opposite edge setting before the first render')
+            button.click()
+            window.changedPendingEdges = true
+          }
+          callback(time)
+        })
+      }, enabled)
+      const count = stats.length + 1
+      await open(files.plate)
+      await expectLoaded(count, 'plate-120-50-6.step')
+      const edges = await page.evaluate(() => ({
+        changed: window.changedPendingEdges,
+        preference: window.__h.state.edges,
+        rendered: window.renderedEdges,
+        offset: window.renderedPolygonOffset,
+        committed: !!window.__h.parts[0].edgeObj?.visible
+      }))
+      assert.ok(edges.changed)
+      assert.equal(edges.preference, enabled)
+      assert.equal(edges.rendered > 0, enabled)
+      assert.equal(edges.offset, enabled)
+      assert.equal(edges.committed, enabled)
+      assert.equal(await page.locator('#b-edges').getAttribute('aria-pressed'), String(enabled))
+    }
+    console.log('DE: Edge changes between preparation and render agree with line geometry, polygon offset and the button in both directions')
 
     await page.close()
     const en = await browser.newPage({ viewport: { width: 1100, height: 850 } })
