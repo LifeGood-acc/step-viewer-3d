@@ -1282,14 +1282,16 @@ new MutationObserver(() => {
     }
     name.replaceChildren(label)
     if (parent) {
+      label.id = `${name.id}-label`
       const context = document.createElement('span')
       context.id = `${name.id}-parent`
       context.className = 'step-part-context'
       context.textContent = parent.name
       context.dataset.src = parent.src
-      context.setAttribute('aria-hidden', 'true') // the context is the description, while the treeitem keeps its name
-      item.setAttribute('aria-describedby', context.id)
       name.append(context)
+      item.setAttribute('aria-labelledby', `${label.id} ${context.id}`)
+      const checkbox = item.querySelector('input[type="checkbox"]')
+      checkbox?.setAttribute('aria-label', t('visible_label', { name: `${row.name} ${parent.name}` }))
     }
   }
 }).observe(treeHost, { childList: true })

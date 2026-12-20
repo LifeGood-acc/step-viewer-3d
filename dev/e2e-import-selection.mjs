@@ -214,32 +214,42 @@ async function checkSiblingSelection(page, locale) {
         return text.width > 0 && text.left >= clip.left - 1 && text.right <= clip.right + 1
       }
       if (!fits()) return false
+      const base = el.previousElementSibling
+      if (base.scrollWidth > base.clientWidth + 1) return false
       const width = cell.style.maxWidth
       cell.style.maxWidth = `${Math.ceil(range.getBoundingClientRect().width) + 2}px`
-      const base = el.previousElementSibling
       const fitsWhenTruncated = base.scrollWidth > base.clientWidth && fits()
       cell.style.maxWidth = width
       return fitsWhenTruncated
-    }), 'the number fits inside the clipped name cell')
+    }), 'the name fits at 1360 px and the number remains readable when the name is clipped')
   }
   for (const n of [1, 2]) {
     const other = 3 - n
     await filter.fill(label(n))
     await row(other).waitFor({ state: 'detached' })
     await row(n).waitFor({ state: 'visible' })
-    const matches = page.getByRole('treeitem', { name: label(n), exact: true })
+    const matches = page.locator('#parts [role="treeitem"]')
     assert.equal(await matches.count(), 20)
     const contexts = await matches.evaluateAll((items) => items.map((item) => {
       const text = item.querySelector('.step-part-context')
+      const base = item.querySelector('.step-part-name')
       return {
         name: text?.textContent,
         displayed: !!text?.getClientRects().length,
-        described: item.getAttribute('aria-describedby') === text?.id
+        fits: base?.textContent === 'Block' && base.scrollWidth <= base.clientWidth + 1
       }
     }))
     const expected = [...Array.from({ length: 18 }, (_, i) => `Rack ${i + 1}`), 'Rack 19 (1)', 'Rack 19 (2)']
-    assert.ok(contexts.every(({ displayed, described }) => displayed && described))
+    assert.ok(contexts.every(({ displayed, fits }) => displayed && fits))
     assert.deepEqual(contexts.map(({ name }) => name).sort(), expected.sort())
+    assert.equal(await page.getByRole('treeitem', { name: label(n), exact: true }).count(), 0)
+    for (const rack of expected) {
+      const name = `${label(n)} ${rack}`
+      const item = page.getByRole('treeitem', { name, exact: true })
+      assert.equal(await item.count(), 1, name)
+      const checkboxName = `${locale === 'de' ? 'Sichtbar' : 'Visible'}: ${name}`
+      assert.equal(await item.getByRole('checkbox', { name: checkboxName, exact: true }).count(), 1, checkboxName)
+    }
     await row(n).focus()
     await page.keyboard.press('Enter')
     await checkSelected(n)
@@ -248,6 +258,7 @@ async function checkSiblingSelection(page, locale) {
     assert.deepEqual(visible, [blocks[n - 1].mesh])
     await filter.fill('')
     await row(other).waitFor({ state: 'visible' })
+    assert.equal(await row(n).and(page.getByRole('treeitem', { name: label(n), exact: true })).count(), 1)
     await checkSelected(n)
     assert.equal(await row(other).locator('.nm').textContent(), label(other))
     assert.equal(await row(other).getAttribute('aria-selected'), 'false')

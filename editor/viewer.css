@@ -26,6 +26,21 @@ body { --orca-ring: var(--on-text); }
 .step-part-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .step-part-number { flex: none; white-space: pre; }
 .step-part-context { display: block; color: var(--muted); font-size: var(--fs-xs); white-space: normal; overflow-wrap: anywhere; }
+#parts .part:has(.step-part-context) > .tw { display: none; }
+/* The left column is fixed in the three-column layout. Give the name and number priority over the triangle count. */
+body.three #parts .part:has(.step-part-number):not(:has(.step-part-context)) {
+  display: grid;
+  grid-template-columns: auto auto auto auto minmax(0, 1fr);
+  row-gap: 0;
+}
+body.three #parts .part:has(.step-part-number):not(:has(.step-part-context)) > .nm {
+  grid-column: 5;
+  grid-row: 1;
+}
+body.three #parts .part:has(.step-part-number):not(:has(.step-part-context)) > .tr {
+  grid-column: 5;
+  justify-self: end;
+}
 #drop #quality-sec { text-align: left; }
 #drop #quality-sec > summary { display: none; }
 .step-render-surface { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
