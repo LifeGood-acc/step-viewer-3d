@@ -21,10 +21,10 @@ const twins = nestedStep(twinTree)
 const largeTree = {
   name: 'Workshop',
   kids: Array.from({ length: 20 }, (_, group) => ({
-    name: `Rack ${group + 1}`,
+    name: group === 19 ? 'Rack 19' : `Rack ${group + 1}`, // two same-named sibling groups
     at: [(group % 5) * 170, Math.floor(group / 5) * 170, 0],
     kids: Array.from({ length: 25 }, (_, i) => ({
-      name: i % 2 === 0 ? 'Block' : 'Spacer',
+      name: group === 0 && i === 1 ? 'Stop (1)' : i % 2 === 0 ? 'Block' : 'Spacer',
       at: [(i % 5) * 30, Math.floor(i / 5) * 30, 0],
       box: { size: i % 2 === 0 ? [18, 12, 9] : [9, 6, 3], divisions: 3 }
     }))
@@ -61,6 +61,43 @@ function projectedCenter(canvas) {
   return { x: (point.x + 1) * canvas.clientWidth / 2, y: (1 - point.y) * canvas.clientHeight / 2 }
 }
 
+async function checkFirstImport(page, url, file, locale) {
+  await page.goto(`${url}?nodoc=1&lang=${locale}`)
+  await page.locator('#b-pick').waitFor({ state: 'visible' })
+  const input = page.locator('#file-input')
+  const quality = page.locator('#quality')
+  const gate = page.locator('#drop #gate')
+  const cancel = page.locator('#b-gate-cancel')
+  const go = page.locator('#b-go')
+  for (const attempt of [1, 2]) {
+    await input.setInputFiles(file)
+    await page.waitForFunction(() => document.documentElement.dataset.state === 'awaiting-confirmation')
+    await gate.waitFor({ state: 'visible' })
+    assert.equal(await page.evaluate(() => window.__h.parts.length), 0)
+    assert.equal(await quality.inputValue(), 'coarse')
+    assert.match(await gate.locator('#gate-text').textContent(), /Normal.*GB|GB.*Normal/)
+    assert.equal(await cancel.evaluate((el) => el === document.activeElement), true)
+    if (attempt === 1) {
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(() => document.documentElement.dataset.state === 'cancelled')
+      await go.waitFor({ state: 'visible' })
+      assert.equal(await go.evaluate((el) => el === document.activeElement), true)
+      assert.equal(await cancel.isHidden(), true)
+      assert.equal(await page.locator('#b-pick').isVisible(), true)
+    }
+  }
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await go.evaluate((el) => el === document.activeElement), true)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.documentElement.dataset.state === 'ok', null, { timeout: 120000 })
+  assert.equal(await page.evaluate(() => window.__h.parts.length), 500)
+  assert.equal(await quality.inputValue(), 'coarse')
+  assert.equal(await page.locator('#b-edges').getAttribute('aria-pressed'), 'false')
+  assert.equal(await page.locator('#drop').isHidden(), true)
+  assert.equal(await page.locator('#tp-info #quality-sec').count(), 1)
+  console.log(`${locale.toUpperCase()}: First-file warning opens from an empty viewer, cancels and reopens, then loads Coarse by keyboard`)
+}
+
 async function checkSiblingSelection(page, locale) {
   await page.evaluate(() => window.__h.chrome.selectTabOf('parts'))
   const blocks = await page.evaluate(() => {
@@ -80,7 +117,13 @@ async function checkSiblingSelection(page, locale) {
   const filter = page.locator('#filter')
   const row = (n) => page.locator(`#parts .part[data-i="${blocks[n - 1].row}"]`)
   const label = (n) => `Block (${n})`
+  const checkCardName = async (name, source) => {
+    const cardName = page.locator('#part-card .pc-name')
+    assert.equal(await cardName.textContent(), name)
+    assert.equal(await cardName.getAttribute('data-src'), source)
+  }
   const checkSelected = async (n) => {
+    await checkCardName(label(n), 'derived')
     assert.equal(await row(n).getAttribute('aria-selected'), 'true')
     assert.equal(await path.textContent(), `${locale === 'de' ? 'Auswahl' : 'Selection'}: Workshop › Rack 1 › ${label(n)}`)
     assert.ok((await page.locator('#sel-chip').textContent()).startsWith(`${label(n)} · `))
@@ -90,11 +133,44 @@ async function checkSiblingSelection(page, locale) {
     assert.equal(await row(n).and(page.getByRole('treeitem', { name: label(n), exact: true })).count(), 1)
     const checkboxName = `${locale === 'de' ? 'Sichtbar' : 'Visible'}: ${label(n)}`
     assert.equal(await row(n).getByRole('checkbox', { name: checkboxName, exact: true }).count(), 1)
+    const number = row(n).locator('.step-part-number')
+    assert.equal((await number.textContent()).trim(), `(${n})`)
+    assert.ok(await number.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const cell = el.closest('.nm')
+      const fits = () => {
+        const text = range.getBoundingClientRect()
+        const clip = cell.getBoundingClientRect()
+        return text.width > 0 && text.left >= clip.left - 1 && text.right <= clip.right + 1
+      }
+      if (!fits()) return false
+      const width = cell.style.maxWidth
+      cell.style.maxWidth = `${Math.ceil(range.getBoundingClientRect().width) + 2}px`
+      const base = el.previousElementSibling
+      const fitsWhenTruncated = base.scrollWidth > base.clientWidth && fits()
+      cell.style.maxWidth = width
+      return fitsWhenTruncated
+    }), 'the number fits inside the clipped name cell')
   }
   for (const n of [1, 2]) {
     const other = 3 - n
     await filter.fill(label(n))
-    assert.equal(await row(other).count(), 0)
+    await row(other).waitFor({ state: 'detached' })
+    await row(n).waitFor({ state: 'visible' })
+    const matches = page.getByRole('treeitem', { name: label(n), exact: true })
+    assert.equal(await matches.count(), 20)
+    const contexts = await matches.evaluateAll((items) => items.map((item) => {
+      const text = item.querySelector('.step-part-context')
+      return {
+        name: text?.textContent,
+        displayed: !!text?.getClientRects().length,
+        described: item.getAttribute('aria-describedby') === text?.id
+      }
+    }))
+    const expected = [...Array.from({ length: 18 }, (_, i) => `Rack ${i + 1}`), 'Rack 19 (1)', 'Rack 19 (2)']
+    assert.ok(contexts.every(({ displayed, described }) => displayed && described))
+    assert.deepEqual(contexts.map(({ name }) => name).sort(), expected.sort())
     await row(n).focus()
     await page.keyboard.press('Enter')
     await checkSelected(n)
@@ -102,6 +178,7 @@ async function checkSiblingSelection(page, locale) {
     const visible = await page.evaluate(() => window.__h.parts.flatMap((p, i) => p.obj.visible ? [i] : []))
     assert.deepEqual(visible, [blocks[n - 1].mesh])
     await filter.fill('')
+    await row(other).waitFor({ state: 'visible' })
     await checkSelected(n)
     assert.equal(await row(other).locator('.nm').textContent(), label(other))
     assert.equal(await row(other).getAttribute('aria-selected'), 'false')
@@ -115,6 +192,14 @@ async function checkSiblingSelection(page, locale) {
     assert.equal(await row(n).evaluate((el) => el === document.activeElement), true)
     await page.locator('#b-show-all-parts').click()
     assert.equal(await page.evaluate(() => window.__h.parts.filter((p) => p.obj.visible).length), 500)
+  }
+  for (const [name, source] of [['Stop (1)', 'file'], ['Rack 1', 'file'], ['Rack 19 (1)', 'derived'], ['Rack 19 (2)', 'derived']]) {
+    const item = page.getByRole('treeitem', { name, exact: true })
+    await item.focus()
+    await page.keyboard.press('Enter')
+    assert.equal(await item.getAttribute('aria-selected'), 'true')
+    assert.equal(await item.locator('.nm').getAttribute('data-src'), source)
+    await checkCardName(name, source)
   }
   console.log(`${locale.toUpperCase()}: Same-parent Block siblings keep their names and selection through filter, isolation and viewport picking`)
 }
@@ -447,7 +532,6 @@ if (process.argv[2] === '--fixtures') {
     assert.equal(await page.evaluate(() => window.renderedEdges), 0)
     await manualEdgesFailure(true)
     console.log('Assembly first view', JSON.stringify(stats.at(-1)))
-    await checkSiblingSelection(page, 'de')
 
     await open(files.invalid)
     await page.locator('#drop-note').waitFor()
@@ -593,10 +677,14 @@ if (process.argv[2] === '--fixtures') {
     assert.ok(quality[0].triangles < quality[1].triangles && quality[1].triangles < quality[2].triangles,
       'The curved fixture uses progressively more triangles')
     console.log('Quality measurements', JSON.stringify(quality.map(({ quality, triangles, readMs, buildMs, firstViewMs, converterMB }) => ({ quality, triangles, readMs, buildMs, firstViewMs, converterMB }))))
-    await en.locator('#file-input').setInputFiles(files.large)
-    await en.locator('#b-go').click()
-    await en.waitForFunction(() => document.documentElement.dataset.state === 'ok', null, { timeout: 120000 })
-    await checkSiblingSelection(en, 'en')
+    await en.close()
+    for (const locale of ['de', 'en']) {
+      const fresh = await browser.newPage({ viewport: { width: 1360, height: 890 } })
+      fresh.on('pageerror', (err) => errors.push(err.message))
+      await checkFirstImport(fresh, `http://127.0.0.1:${port}/h/index.html`, files.large, locale)
+      await checkSiblingSelection(fresh, locale)
+      await fresh.close()
+    }
     assert.deepEqual(errors, [])
   } finally {
     try {

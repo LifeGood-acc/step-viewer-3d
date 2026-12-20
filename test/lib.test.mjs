@@ -309,12 +309,13 @@ test('layout: the side panel takes space next to the view (flow layout), scrolls
   for (const m of bar.matchAll(/<(button|select) id="(b-[\w-]+|preset)"([^>]*)>/g)) if (!['b-more', 'b-panel', 'side-close', 'b-pick', 'b-gate-go', 'b-gate-cancel', 'b-cancel', 'b-go', 'b-play', 'l-all', 'l-none', 'l-inv', 'l-color', 'b-resetprefs'].includes(m[2])) assert.ok(/data-prio=/.test(m[3]), `${m[2]} has no data-prio`)
 })
 
-test('the memory gate cannot hide: its section and the panel are opened when it shows', () => {
-  const js = readFileSync(join(editor, 'viewer.js'), 'utf8')
+test('the memory gate shares the quality controls and describes the confirmation button', () => {
   const html = readFileSync(join(editor, 'index.html'), 'utf8')
-  assert.ok(html.includes('id="quality-sec"') && /quality-sec[^>]*data-always/.test(html), 'the quality section holds the gate and is visible without a model')
-  assert.ok((js.match(/openSection\('quality-sec'\)/g) || []).length >= 2, 'both places that show the gate open its section')
-  assert.ok((js.match(/shell\.setPanelOpen\(true, false\)/g) || []).length >= 2)
+  const section = html.match(/<details class="sec" id="quality-sec"[^>]*>[\s\S]*?<\/details>/)?.[0]
+  assert.ok(section)
+  assert.match(section, /<select id="quality"/)
+  assert.match(section, /id="b-go"[^>]*aria-describedby="gate-text"/)
+  assert.match(section, /id="b-gate-cancel"/)
 })
 
 test('the shared files are the same as plugins/_shared, the source (sync-shared.sh --check compares both plugins, work copies and live folders; this runs it for this folder)', () => {

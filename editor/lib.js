@@ -610,7 +610,7 @@ export function labelSiblingRows(rows) {
       } while (used.has(name))
       numbers.set(row.name, n)
       used.add(name)
-      labeled[i] = { ...row, name, src: 'derived' }
+      labeled[i] = { ...row, name, occurrence: n, src: 'derived' }
     }
   }
   return labeled
@@ -765,6 +765,20 @@ export function meshMeasures(position, index) {
     volume = null
   }
   return { ext: meshExtent(position, index), volume }
+}
+
+// The parts-list entry reads and caches geometry on demand.
+export function createBomMesh(m) {
+  return {
+    name: m.name,
+    faces: m.faces.length,
+    get sig() { return (this.signature ??= meshSignature(m.position, m.index)) },
+    get measures() { return (this.dimensions ??= meshMeasures(m.position, m.index)) },
+    get ext() {
+      if (this.extent === undefined) this.extent = meshExtent(m.position, m.index)
+      return this.extent
+    }
+  }
 }
 
 const near = (a, b) => Math.abs(a - b) <= BOM_TOLERANCE * Math.max(Math.abs(a), Math.abs(b), 1e-12)

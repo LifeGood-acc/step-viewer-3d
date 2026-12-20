@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { meshExtent, meshMeasures, meshSignature, buildBom, bomCsv, bomExtraColumns, csvNumber, csvSeparator, STRINGS } from '../editor/lib.js'
+import { meshExtent, meshMeasures, meshSignature, buildBom, createBomMesh, bomCsv, bomExtraColumns, csvNumber, csvSeparator, STRINGS } from '../editor/lib.js'
 import { densityOf } from '../editor/shared/weight-core.js'
 
 const editor = join(dirname(fileURLToPath(import.meta.url)), '..', 'editor')
@@ -135,14 +135,38 @@ test('the choice of columns is in both pages, both languages, and the button sen
   for (const f of ['index.html', 'panel.html']) assert.ok(readFileSync(join(editor, f), 'utf8').includes('id="b-bom-extra"'), f)
   for (const k of ['bom_x_tip', 'bom_x_none', 'bom_x_size', 'bom_x_mass', 'bom_col_length', 'bom_col_width', 'bom_col_height', 'bom_col_volume', 'bom_col_mass', 'bom_col_approx', 'bom_col_assumed']) assert.ok(STRINGS.en[k] && STRINGS.de[k], k)
   const js = readFileSync(join(editor, 'viewer.js'), 'utf8')
-  assert.match(js, /get measures\(\)\s*\{[^}]*meshMeasures\(m\.position, m\.index\)/, 'size and volume are worked out lazily, not at load')
-  let n = 0
-  const lazy = { name: 'B', faces: 6, sig: meshSignature(box(1, 2, 3).position, box(1, 2, 3).index), get measures() { n++; return { ext: [3, 2, 1], volume: 6 } } }
-  buildBom([leaf('B', 0)], [lazy])
-  assert.equal(n, 0, 'the default CSV never asks for them')
-  buildBom([leaf('B', 0)], [lazy], true)
-  assert.equal(n, 1)
   assert.ok(js.includes('bomExtraColumns(lines, labels'))
+})
+
+test('the imported parts list measures geometry lazily and reuses the result', () => {
+  const shape = box(1, 2, 3)
+  let positionsRead = 0
+  const mesh = createBomMesh({
+    name: 'B',
+    faces: Array(6),
+    get position() {
+      positionsRead++
+      return shape.position
+    },
+    index: shape.index
+  })
+  const rows = [leaf('B', 0)]
+  assert.equal(positionsRead, 0, 'creating an import entry reads no positions')
+  assert.equal(mesh.dimensions, undefined)
+  assert.deepEqual(buildBom(rows, [mesh]), [{ path: '', name: 'B', count: 1 }])
+  assert.equal(positionsRead, 1, 'the default list reads only the signature')
+  assert.equal(mesh.dimensions, undefined)
+
+  const [line] = buildBom(rows, [mesh], true)
+  assert.deepEqual(line.ext, [3, 2, 1])
+  assert.ok(near(line.volume, 6))
+  assert.equal(positionsRead, 2, 'the extra columns measure the geometry once')
+  const cached = mesh.dimensions
+  assert.ok(cached)
+  assert.equal(mesh.measures, cached)
+  assert.equal(mesh.measures, cached)
+  assert.deepEqual(buildBom(rows, [mesh], true), [line])
+  assert.equal(positionsRead, 2, 'the real getter reuses this.dimensions on every later access')
 })
 
 test('with indices every line names the mesh of every placed copy; without them the lines are the same as before (G-S1 parts table)', () => {

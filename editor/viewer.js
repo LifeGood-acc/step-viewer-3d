@@ -35,7 +35,7 @@ import { installMeasureInteraction } from './shared/measure-wire.js'
 import { copyText, detailsText } from './shared/details.js'
 import { createSessionStore, KEEP_MAX_BYTES } from './shared/session-store.js'
 import { UNIT_METERS } from './shared/tools-scene.js'
-import { fitDistance, summarizeParts, buildRows, labelSiblingRows, buildBom, meshSignature, meshMeasures, meshExtent, bomExtraColumns, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, stepIsComplete, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
+import { fitDistance, summarizeParts, buildRows, labelSiblingRows, buildBom, createBomMesh, bomExtraColumns, bomCsv, bomFileName, csvBytes, csvSeparator, clipPlane, converterParams, detectStepUnit, extOf, fileAxisToView, HARD_MAX_BYTES, isStartText, pickFile, stateLine, SUPPORTED_EXT, looksLikeStep, stepIsComplete, makeFormat, makeT, measureInfo, memoryEstimateGB, niceStep, partHue, pickLocale, planUnit, presetDirection, presetScale, WARN_BYTES } from './lib.js'
 
 const $ = (id) => document.getElementById(id)
 const CONVERTER_FAILED = 'converter_failed' // the code the worker sends; the page says it in the person's language
@@ -377,7 +377,7 @@ function disposeModel() {
   selectedRow = -1
   selRows.clear()
   selFrame.set(null)
-  if (partCard) partCard.update() // no card without a model
+  refreshPartCard() // no card without a model
   updateControls()
 }
 
@@ -391,7 +391,7 @@ let pendingIgnored = 0 // "n more files were ignored", shown once the new model 
 function reject(text) {
   pendingIgnored = 0
   showBusy(false)
-  $('gate').hidden = true
+  hideImportGate()
   current = displayed
   if (model) {
     setQuality(lastStats.quality)
@@ -486,9 +486,10 @@ function setQuality(quality) {
 function startRead() {
   if (!current) return
   stopJob()
-  const fromGate = $('gate').contains(document.activeElement)
+  const fromGate = !$('gate').hidden && $('quality-sec').contains(document.activeElement)
   setStateAttr('loading')
-  $('gate').hidden = true
+  hideImportGate()
+  if (!model) hideStart()
   current.confirmed = true
   if (state.quality === 'fine') current.fineConfirmed = true
   const seq = current.seq
@@ -623,16 +624,7 @@ function prepareModel(msg, rec) {
     newRows.forEach((row, i) => {
       if (!row.group) newPartRows[row.meshes[0]] ??= i
     })
-    const newBom = msg.meshes.map((m) => ({
-      name: m.name,
-      faces: m.faces.length,
-      get sig() { return (this.signature ??= meshSignature(m.position, m.index)) },
-      get measures() { return (this.dimensions ??= meshMeasures(m.position, m.index)) },
-      get ext() {
-        if (this.extent === undefined) this.extent = meshExtent(m.position, m.index)
-        return this.extent
-      }
-    }))
+    const newBom = msg.meshes.map(createBomMesh)
     const sameDocument = rec.source === 'editor' && displayed?.source === 'editor'
     const keepCamera = !firstFrame && (rec === displayed || sameDocument)
     const lightweight = rec !== displayed && !sameDocument && (rec.large || summarizeParts(newParts).tris > WARN_TRIS)
@@ -802,7 +794,7 @@ function commitModel({ prepared: next, msg, unit, rec, quality, readStartedAt, r
   hideMsg()
   if (restoreFocus) canvas.focus({ preventScroll: true })
   if (toolsUi) toolsUi.modelChanged()
-  if (partCard) partCard.invalidate()
+  refreshPartCard(true)
   invalidateExport()
   if (next.restoredView) {
     pendingView = null
@@ -1264,6 +1256,44 @@ const tree = createPartTree({
   isMulti: () => multiSelect
 })
 
+// The shared tree rebuilds its rows after a filter change. Format the STEP-only labels on each rebuild.
+const treeHost = $('parts')
+new MutationObserver(() => {
+  const filtering = $('filter').value.trim() !== ''
+  for (const item of treeHost.children) {
+    const i = Number(item.dataset.i)
+    const row = labeledRows[i]
+    if (!row) continue
+    const parent = filtering ? labeledRows[ancestors(labeledRows, i)[0]] : null
+    if (!row.occurrence && !parent) continue
+    const name = item.querySelector('.nm')
+    if (!name) continue
+    const label = document.createElement('span')
+    label.className = 'step-part-label'
+    const base = document.createElement('span')
+    base.className = 'step-part-name'
+    base.textContent = rows[i].name
+    label.append(base)
+    if (row.occurrence) {
+      const number = document.createElement('span')
+      number.className = 'step-part-number'
+      number.textContent = ` (${row.occurrence})`
+      label.append(number)
+    }
+    name.replaceChildren(label)
+    if (parent) {
+      const context = document.createElement('span')
+      context.id = `${name.id}-parent`
+      context.className = 'step-part-context'
+      context.textContent = parent.name
+      context.dataset.src = parent.src
+      context.setAttribute('aria-hidden', 'true') // the context is the description, while the treeitem keeps its name
+      item.setAttribute('aria-describedby', context.id)
+      name.append(context)
+    }
+  }
+}).observe(treeHost, { childList: true })
+
 // ---- the parts table and the small-parts filter (G-S1; part-bom-ui.js, the same in both viewers) ----
 let bomLines = null // buildBom with the part indices of every line, made once per model; `ext` is worked out in idle slices
 let extGen = 0
@@ -1430,6 +1460,22 @@ function selectedIndices() {
   for (const r of selRows) if (rows[r]) for (const k of rows[r].meshes) set.add(k)
   return [...set].sort((a, b) => a - b)
 }
+function partCardRow(indices) {
+  if (selRows.size === 1) return labeledRows[selectedRow]
+  if (indices.length === 1) return labeledRows[partRows[indices[0]]]
+}
+
+function refreshPartCard(invalidate = false) {
+  if (!partCard) return
+  if (invalidate) partCard.invalidate()
+  else partCard.update()
+  if (partCard.el.hidden) return
+  const name = partCard.el.querySelector('.pc-name')
+  const row = partCardRow(selectedIndices())
+  // The shared card receives text. Carry the tree's source through to the rendered name.
+  if (name && row?.src) name.dataset.src = row.src
+}
+
 function selectionBox3() {
   const b = new THREE.Box3()
   for (const k of selectedIndices()) {
@@ -1447,7 +1493,7 @@ function syncSelection(scroll) {
   tree.updateSelection()
   if (bomUi) bomUi.updateSelection()
   if (scroll && selectedRow >= 0) tree.reveal(selectedRow) // a row inside a folded group is shown by unfolding the groups above it
-  if (partCard) partCard.update()
+  refreshPartCard()
   updateControls() // the info tab names the selection
   requestRender()
 }
@@ -1884,7 +1930,7 @@ function cancelRead() {
   loadSeq++ // also ignores a pending File.arrayBuffer() result
   stopJob()
   showBusy(false)
-  $('gate').hidden = true
+  hideImportGate()
   pendingIgnored = 0
   if (model) {
     current = displayed
@@ -1900,10 +1946,7 @@ function cancelRead() {
   $('gate-text').textContent = t('cancelled')
   $('b-go').textContent = t('retry_load')
   $('b-gate-cancel').hidden = true
-  $('gate').hidden = false
-  shell.setPanelOpen(true, false)
-  shell.openSection('quality-sec')
-  $('b-go').focus({ preventScroll: true })
+  showImportGate('b-go')
 }
 $('b-cancel').onclick = cancelRead
 $('b-gate-cancel').onclick = cancelRead
@@ -1996,7 +2039,7 @@ async function closeModel() {
   disposeModel()
   setHasModel(false)
   $('busy').hidden = true
-  $('gate').hidden = true
+  hideImportGate()
   for (const id of ['stats-sec', 'sec-sec', 'part-sec']) $(id).hidden = true
   checkInfo = null
   state.clip.axis = ''
@@ -2024,6 +2067,27 @@ $('b-close').onclick = async () => {
 }
 
 // ---------- document ----------
+function hideImportGate() {
+  $('gate').hidden = true
+  const section = $('quality-sec')
+  if (section.parentNode !== qualityHome.parentNode) qualityHome.after(section)
+}
+
+function showImportGate(focusId) {
+  const section = $('quality-sec')
+  $('gate').hidden = false
+  if (model) {
+    shell.openSection('quality-sec')
+  } else {
+    // The Info tab is unavailable until a model has loaded. Keep the same controls in the start card.
+    const note = $('drop-note')
+    if (section.parentNode !== note.parentNode) note.after(section)
+    $('drop').hidden = false
+    section.open = true
+  }
+  if (document.activeElement !== $('quality')) $(focusId).focus()
+}
+
 // Big files: warn before reading, because the converter needs roughly 40 times the file size in memory (measured).
 function gateOrRead() {
   const bytes = current.bytes.byteLength
@@ -2041,10 +2105,7 @@ function gateOrRead() {
     $('gate-text').textContent = notes.join(' ')
     $('b-go').textContent = t('load_quality', { quality: t('q_' + state.quality) })
     $('b-gate-cancel').hidden = false
-    $('gate').hidden = false
-    shell.setPanelOpen(true, false) // the gate lives in the panel: show it, without remembering the choice
-    shell.openSection('quality-sec') // and its section, in case the person had folded it
-    if (document.activeElement !== $('quality')) $('b-gate-cancel').focus({ preventScroll: true })
+    showImportGate('b-gate-cancel')
     return
   }
   startRead()
@@ -2170,6 +2231,7 @@ function onDocument(d) {
     loadSeq++
     stopJob()
     showBusy(false)
+    hideImportGate()
     return startOrRestore() // the start file ("new STEP viewer"): an empty page that takes dropped files
   }
   const bytes = c.kind === 'text' ? new TextEncoder().encode(c.text) : c.kind === 'bytes' ? new Uint8Array(c.bytes) : null
@@ -2182,7 +2244,7 @@ function acceptBytes(bytes, inc, seqArg, fileReadMs = 0) {
   incoming = inc
   stopJob()
   showBusy(false)
-  $('gate').hidden = true
+  hideImportGate()
   if (!bytes) return reject(t('not_step'))
   if (bytes.byteLength === 0) return reject(t('empty'))
   if (!looksLikeStep(bytes)) return reject(t('not_step'))
@@ -2262,7 +2324,7 @@ async function openFiles(fileList, source) {
   incoming = inc
   stopJob()
   current = null
-  $('gate').hidden = true
+  hideImportGate()
   showBusy(true)
   $('busy-text').textContent = t('loading', { type: 'STEP', size: F.mb(file.size) })
   $('busy-hint').textContent = ''
@@ -2338,6 +2400,8 @@ $('b-open').onclick = () => $('file-input').click()
 new ResizeObserver(resize).observe($('stage'))
 // the toolbar, the side tabs and the measuring bar are built from the page's elements (chrome-layout.js), before the shell wires them
 chrome = buildChrome({ t, locale, version: PLUGIN_VERSION, step: true, tabPref: { get: () => prefs.tab, set: (v) => ((prefs.tab = v), savePrefs()) } })
+const qualityHome = document.createComment('quality controls in Info')
+$('quality-sec').before(qualityHome)
 const partActions = document.createElement('div')
 partActions.className = 'step-part-actions'
 const pathLabel = document.createElement('p')
@@ -2474,7 +2538,7 @@ const toolsAdapter = {
     measure.clearAll() // the geometry was changed by a tool: the old points are not on the surface any more
     buildStats()
     syncSelection(false)
-    if (partCard) partCard.invalidate() // the numbers were of the working copy before
+    refreshPartCard(true) // the numbers were of the working copy before
     invalidateExport()
     requestRender()
   }
@@ -2574,7 +2638,10 @@ partCard = initPartCard({
   fmtLen: F.len,
   fmtVol: (v, u) => F.vol(v, u),
   fmtArea: (v, u) => F.area(v, u),
-  getSelection: () => ({ indices: selectedIndices(), label: selRows.size === 1 ? labeledRows[selectedRow]?.name ?? null : null }),
+  getSelection: () => {
+    const indices = selectedIndices()
+    return { indices, label: partCardRow(indices)?.name ?? null }
+  },
   clear: () => selectRow(-1, false),
   fit: () => fitView(),
   isolate: () => isolateSelected(false),
@@ -2598,7 +2665,7 @@ partCard = initPartCard({
     }
     return inside > 0 && inside < 8
   },
-  describe: (i) => ({ name: labeledRows[partRows[i]]?.name || parts[i].name, colour: rowSwatch({ meshes: [i] }), colourSrc: 'derived' }), // the colour shown (the converter's, or the viewer's own grey)
+  describe: (i) => ({ name: partCardRow([i])?.name || parts[i].name, colour: rowSwatch({ meshes: [i] }), colourSrc: 'derived' }), // the colour shown (the converter's, or the viewer's own grey)
   prefs: { get: (k) => prefs[k], set: (k, v) => ((prefs[k] = v), savePrefs()) }
 })
 setHasModel(false)
