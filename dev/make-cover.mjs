@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 // Makes the catalog cover docs/images/cover.png (1600 x 1000, 256-colour palette PNG) in three steps:
-//   1. a screenshot of the real interface (1280 x 800 CSS px at device scale 2) through the browser harness (dev/harness_server.py),
-//      with the scene described in dev/cover-scene.mjs (file, theme and the clicks that set it up);
-//   2. the frame: the screenshot as a window on a dark gradient, with the plugin's icon, name and one line of text (FRAME_HTML below);
-//   3. the colours reduced to a palette of 256 (k-means, Floyd-Steinberg dither at 0.6), so that the file stays small.
-// Every step is deterministic; the only input from outside the plugin folder is the browser. Docs: docs/COVER.md.
+//   1. render a generated STEP assembly with the real viewer through the browser harness;
+//   2. compose the transparent render and title on a dark gradient;
+//   3. reduce the colours to a palette of 256 (k-means, Floyd-Steinberg dither at 0.6).
+// The geometry uses the public Precise kernel and the local recipe. See docs/COVER.md for the pinned inputs.
 //   node dev/make-cover.mjs [out-dir]        (default docs/images)
-// COVER_KEEP=<dir> also keeps the screenshot and the framed picture before the palette (shot.png, framed.png) in <dir>.
+// COVER_KEEP=<dir> also keeps the transparent render and the framed picture before the palette (shot.png, framed.png) in <dir>.
 // Browser: the headless shell of Playwright (`npx playwright install chromium-headless-shell`), or the binary named in CHROME.
 // Google Chrome is never started.
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import zlib from 'node:zlib'
@@ -32,7 +31,7 @@ async function launch(dir) {
   const port = await freePort()
   const cport = await freePort()
   const server = spawn('python3', [join(here, 'harness_server.py'), String(port)], { stdio: 'ignore' })
-  const chrome = spawn(findChrome(), [`--remote-debugging-port=${cport}`, '--use-angle=metal', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run', '--hide-scrollbars', '--force-color-profile=srgb', '--window-size=1280,800', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' })
+  const chrome = spawn(findChrome(), [`--remote-debugging-port=${cport}`, ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []), '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--no-first-run', '--hide-scrollbars', '--force-color-profile=srgb', '--window-size=1280,800', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: 'ignore' })
   let targets
   for (let i = 0; i < 100; i++) {
     try { targets = await (await fetch(`http://127.0.0.1:${cport}/json`)).json(); if (targets.find((t) => t.type === 'page')) break } catch { /* not up yet */ }
@@ -48,7 +47,6 @@ async function launch(dir) {
   await send('Page.enable')
   await send('Runtime.enable')
   const b = {
-    send,
     async resize(w, h, scale = 1) { await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: scale, mobile: false }) },
     async open(path) { await send('Page.navigate', { url: /^(http|file):/.test(path) ? path : `http://127.0.0.1:${port}${path}` }); await sleep(300) },
     async ev(expression) {
@@ -61,11 +59,6 @@ async function launch(dir) {
       while (Date.now() - t0 < ms) { try { if (await b.ev(expr)) return } catch { /* page still loading */ } await sleep(100) }
       throw new Error('timeout waiting for ' + what)
     },
-    // mouse-wheel steps (zoom in) at the middle of the largest canvas
-    async zoom(steps, pause = 60) {
-      const r = await b.ev(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0].getBoundingClientRect(); return [c.x + c.width / 2, c.y + c.height / 2] })()`)
-      for (let i = 0; i < steps; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: r[0], y: r[1], deltaX: 0, deltaY: -120 }); await sleep(pause) }
-    },
     async shot(file) { const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(file, Buffer.from(r.result.data, 'base64')) },
     errors() { return events.filter((e) => e.method === 'Runtime.exceptionThrown').map((e) => e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text) },
     async close() { try { ws.close() } catch { /* closed */ } chrome.kill(); server.kill(); await sleep(300) }
@@ -73,27 +66,33 @@ async function launch(dir) {
   return b
 }
 
-// The frame around the screenshot. Parameters come in the query string: icon, shot, name, badge, b (badge colour), tag, a1, a2 (the two glows).
-const FRAME_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
+const FRAME_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
 html,body{margin:0;width:1600px;height:1000px;overflow:hidden}
-body{font-family:-apple-system,"SF Pro Display","Helvetica Neue",Arial,sans-serif;color:#fff;position:relative;
- background:radial-gradient(1200px 700px at 15% -10%,var(--a1),transparent 60%),radial-gradient(1000px 800px at 110% 120%,var(--a2),transparent 60%),linear-gradient(160deg,#14161c,#0b0c10)}
-.head{position:absolute;left:112px;top:34px;right:112px;height:76px;display:flex;align-items:center;gap:20px}
-.head img{width:68px;height:68px;border-radius:16px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
-.name{font-size:40px;font-weight:700;letter-spacing:-.5px;line-height:1}
-.tag{font-size:21px;color:rgba(255,255,255,.72);margin-top:8px;line-height:1}
-.badge{margin-left:14px;font-size:18px;font-weight:700;padding:5px 12px;border-radius:999px;background:var(--b);color:#111;vertical-align:6px;letter-spacing:.3px}
-.win{position:absolute;left:112px;top:138px;width:1376px;height:860px;border-radius:18px 18px 0 0;overflow:hidden;
- box-shadow:0 0 0 1px rgba(255,255,255,.14),0 30px 80px rgba(0,0,0,.55)}
-.win img{width:1376px;height:860px;display:block}
-</style></head><body><div class="head"><img id="ic"><div><div class="name"><span id="nm"></span><span id="bd" class="badge" hidden></span></div><div class="tag" id="tg"></div></div></div>
-<div class="win"><img id="sh"></div>
+body{background:radial-gradient(ellipse at 70% 48%,#23252b 0%,#15171d 42%,#0d0e13 90%);color:#fff;font-family:Arial,sans-serif}
+h1{position:absolute;left:128px;top:50%;transform:translateY(-50%);margin:0;
+ font-size:96px;font-weight:700;line-height:1;white-space:pre-line}
+.motif{position:absolute;left:690px;top:104px;width:782px;height:700px}
+aside{position:absolute;left:988px;top:744px;color:#ffd2af;font-weight:700;font-size:49px;line-height:1.04}
+small{display:block;color:#ffad6e;font-size:38px;letter-spacing:1px;margin-top:8px}
+svg{position:absolute;inset:0;pointer-events:none}
+</style></head><body><h1 id="title"></h1><img class="motif" id="shot" alt=""><svg width="1600" height="1000" aria-hidden="true">
+<polyline id="leader" fill="none" stroke="#ffab70" stroke-width="4"/><circle id="anchor" r="6" fill="#ffbf90"/>
+</svg><aside><span id="label"></span><small id="status"></small></aside>
 <script>
-const q=new URLSearchParams(location.search),s=document.documentElement.style
-s.setProperty('--a1',q.get('a1'));s.setProperty('--a2',q.get('a2'));s.setProperty('--b',q.get('b')||'#fff')
-ic.src=q.get('icon');sh.src=q.get('shot');nm.textContent=q.get('name');tg.textContent=q.get('tag')
-if(q.get('badge')){bd.hidden=false;bd.textContent=q.get('badge')}
-Promise.all([...document.images].map(i=>i.decode())).then(()=>document.title='ready')
+const params = new URLSearchParams(location.search)
+const shot = document.getElementById('shot')
+document.getElementById('title').textContent = params.get('title')
+const callout = JSON.parse(params.get('callout'))
+const x = 690 + callout.x * 782
+const y = 104 + callout.y * 700
+document.getElementById('leader').setAttribute('points', [x + ',' + y, '959,768', '975,768'].join(' '))
+const marker = document.getElementById('anchor')
+marker.setAttribute('cx', x)
+marker.setAttribute('cy', y)
+document.getElementById('label').textContent = callout.label
+document.getElementById('status').textContent = callout.status
+shot.src = params.get('shot')
+shot.decode().then(() => document.title = 'ready')
 </script></body></html>
 `
 
@@ -193,24 +192,26 @@ export async function makeCover(outDir = join(plugin, 'docs', 'images')) {
   const dir = mkdtempSync(join(tmpdir(), 'cover-'))
   let b
   try {
-    b = await launch(dir)
     const file = await scene.file(dir)
-    // 1. the screenshot of the interface
-    await b.resize(1280, 800, 2)
-    await b.open(`/h/index.html?file=${encodeURIComponent(file)}&lang=en&theme=${scene.theme}`)
-    await b.waitFor(scene.ready, 120000, 'the file')
-    await sleep(800)
-    await scene.steps(b, sleep)
-    await sleep(600)
-    await b.shot(join(dir, 'shot.png'))
+    b = await launch(dir)
+    // 1. import the model in the viewer, then render the actual meshes.
+    await b.resize(1280, 800)
+    await b.open(`/h/index.html?file=${encodeURIComponent(file)}&lang=en&theme=dark&q=fine`)
+    await b.waitFor(`(${scene.ready}) || document.documentElement.dataset.state === 'error'`, 120000, 'the STEP assembly')
+    if (!(await b.ev(scene.ready))) {
+      throw new Error(await b.ev(`document.getElementById('msg-text').textContent`))
+    }
+    const { png: shot, count, callout } = await scene.render(b)
+    writeFileSync(join(dir, 'shot.png'), Buffer.from(shot, 'base64'))
+    console.log(JSON.stringify({ count, callout }))
     const errors = b.errors()
     if (errors.length) throw new Error('errors in the page: ' + errors.join(' | '))
     // 2. the frame
     writeFileSync(join(dir, 'frame.html'), FRAME_HTML)
-    writeFileSync(join(dir, 'icon.png'), readFileSync(join(plugin, scene.frame.icon)))
     const u = pathToFileURL(join(dir, 'frame.html'))
-    const params = { ...scene.frame, icon: pathToFileURL(join(dir, 'icon.png')).href, shot: pathToFileURL(join(dir, 'shot.png')).href }
-    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)
+    u.searchParams.set('title', scene.title)
+    u.searchParams.set('callout', JSON.stringify(callout))
+    u.searchParams.set('shot', pathToFileURL(join(dir, 'shot.png')).href)
     await b.resize(1600, 1000, 1)
     await b.open(u.href)
     await b.waitFor(`document.title === 'ready'`, 20000, 'the images of the frame')

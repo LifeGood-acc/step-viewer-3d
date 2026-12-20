@@ -8,7 +8,7 @@
 Sichtbarkeit, Flächen- oder Netzdarstellung, Netzqualität sowie die aus der Datei gelesenen Abmessungen und Einheiten. Der CAD-Kern läuft
 **in einem Hintergrund-Worker, offline und ohne Berechtigungen**.
 
-![STEP Viewer 3D: eine kleine STEP-Baugruppe mit vier Teilen, links der farbige Teilebaum und rechts die Informationen zum ausgewählten Teil, Maße in Millimetern, Volumen und geschätztes Gewicht](docs/images/cover.png)
+![STEP Viewer 3D mit gefrästem Gehäuse, vier Schrauben und orange markiertem Deckel mit der Beschriftung „Enclosure lid – Selected“](docs/images/cover.png)
 
 ![Vier farblich markierte Baugruppenteile mit passenden Farbfeldern im Teilebaum](docs/images/part-colors.png)
 

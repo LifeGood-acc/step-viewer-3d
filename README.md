@@ -8,7 +8,7 @@ Open a STEP CAD file (`.step`, `.stp`) in Orca's editor tab and look at it: asse
 visibility, surface or mesh, mesh quality, and size and unit read from the file. The CAD kernel runs **in a background worker,
 offline, with no permissions**.
 
-![STEP Viewer 3D: a small four-part STEP assembly with a colored part tree on the left and the selected part's information, dimensions in millimeters, volume and weight estimate on the right](docs/images/cover.png)
+![STEP Viewer 3D cover with a milled enclosure, four socket screws, and an orange lid marked Enclosure lid – Selected](docs/images/cover.png)
 
 ![Four color-coded assembly components with matching swatches in the part tree](docs/images/part-colors.png)
 

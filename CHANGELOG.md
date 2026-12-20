@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.37.1
+
+- Update the cover to show a milled enclosure with its lid selected.
+
+[Release notes](docs/releases/0.37.1.md)
+
 ## 0.37.0
 
 [Release notes](docs/releases/0.37.0.md)
