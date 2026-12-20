@@ -53,8 +53,8 @@ test('the privacy check finds nothing in files and history', { skip: !isGit && '
 
 // /correct: a rename left stale names in docs, notes and tests ("occt-import-js.wasm.gz" lived in 11 files). One check for all of them:
 // a path under editor/vendor/ named in the project's own text must exist, the converter paths must be the ones dev/vendor.json records,
-// and the worker and the page fetch exactly that converter file. The error names the file to fix.
-test('every editor/vendor path named in a text file exists; the loader fetches the recorded converter file', { skip: !isGit && 'no git' }, () => {
+// and the viewer delegates loading that converter file to the STEP worker. The error names the file to fix.
+test('every editor/vendor path named in a text file exists; the STEP worker loads the recorded converter', { skip: !isGit && 'no git' }, () => {
   const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).split('\n').filter((f) => /\.(md|js|mjs|json|html|sh|txt)$/.test(f))
   const skip = /^(CHANGELOG\.md|package-lock\.json|licenses\/|editor\/vendor\/|test\/release\.test\.mjs$|test\/shared-glb-compress\.test\.mjs$)/ // history, locks, third-party text, this test, and the dev guard that reads the sibling viewer's files (skipped here)
   const missing = []
@@ -63,8 +63,17 @@ test('every editor/vendor path named in a text file exists; the loader fetches t
     if (/occt-import-js\.wasm\.gz/.test(read(f))) missing.push(`${f}: names occt-import-js.wasm.gz (the converter is shipped as a plain .wasm)`)
   }
   assert.deepEqual(missing, [], 'text names a vendor file that does not exist: fix the name there (the file list is dev/vendor.json)')
-  const wasm = JSON.parse(read('dev/vendor.json')).packages.flatMap((p) => p.files).map((f) => f.to).filter((to) => to.endsWith('.wasm'))
+  const filesInVendor = JSON.parse(read('dev/vendor.json')).packages.flatMap((p) => p.files).map((f) => f.to)
+  const wasm = filesInVendor.filter((to) => to.endsWith('.wasm'))
   assert.deepEqual(wasm, ['editor/vendor/occt/occt-import-js.wasm'], 'dev/vendor.json lists exactly the one converter WebAssembly file')
   const url = './' + wasm[0].replace(/^editor\//, '')
-  for (const f of ['editor/step-worker.js', 'editor/viewer.js']) assert.ok(read(f).includes(`fetch('${url}')`), `${f} must fetch ${url}`)
+  const glue = wasm[0].replace(/\.wasm$/, '.js')
+  assert.ok(filesInVendor.includes(glue), `dev/vendor.json must record ${glue}`)
+  const worker = read('editor/step-worker.js')
+  assert.ok(worker.includes(`fetch('${url}')`), `editor/step-worker.js must fetch ${url}`)
+  assert.ok(worker.includes(`importScripts('./${glue.replace(/^editor\//, '')}')`), `editor/step-worker.js must load ${glue}`)
+  assert.match(worker, /wasmBinary:\s*await loadWasm\(\)/, 'editor/step-worker.js must pass the fetched bytes to the converter')
+  const viewer = read('editor/viewer.js')
+  assert.ok(viewer.includes("new Worker('./step-worker.js')"), 'editor/viewer.js must start the STEP worker')
+  assert.doesNotMatch(viewer, /(?:occt-import-js\.(?:wasm|js)|\bocctimportjs\b)/, 'editor/viewer.js must leave converter loading to the STEP worker')
 })
