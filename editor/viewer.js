@@ -16,6 +16,7 @@ import { createSelectionBox } from './shared/selection-three.js'
 import { initPartCard } from './shared/part-card.js'
 import { unitFromFile, DENSITIES, densityOf } from './shared/weight-core.js'
 import { createPartTree } from './shared/part-tree-ui.js'
+import { ancestors } from './shared/part-tree-core.js'
 import { createBomTable, createSmallFilter } from './shared/part-bom-ui.js'
 import { sizesFromLines } from './shared/part-bom-core.js'
 import { PLUGIN_VERSION } from './version.js'
@@ -73,10 +74,11 @@ function savePrefs() {
 
 const WARN_TRIS = 1_500_000
 const DEFAULT_COLOR = 0xb9c0cb
+const preferredQuality = () => ['coarse', 'normal', 'fine'].includes(prefs.quality) ? prefs.quality : 'normal'
 
 const state = {
   up: prefs.up || 'z',
-  quality: ['coarse', 'normal', 'fine'].includes(prefs.quality) ? prefs.quality : 'normal',
+  quality: preferredQuality(),
   wire: false,
   edges: true, // the CAD edges are on by default (the concept's standard); a file's remembered view keeps its own choice
   grid: true,
@@ -124,6 +126,7 @@ controls.screenSpacePanning = true
 controls.zoomToCursor = true
 controls.enableDamping = false
 canvas.tabIndex = 0
+canvas.setAttribute('aria-label', t('view_focus_hint'))
 canvas.setAttribute('role', 'img')
 canvas.setAttribute('aria-label', t('canvas_label'))
 controls.listenToKeyEvents(canvas) // arrow keys pan when the view has focus
@@ -206,6 +209,7 @@ function setHasModel(has) {
 let model = null
 let parts = [] // one per converter mesh: { obj, tris, verts, faces, name, orig, tint, visible }
 let rows = [] // list rows from the assembly tree
+let partRows = [] // mesh index -> leaf row, independent of names and folding
 let bomMeshes = [] // per mesh: own name, B-rep faces, placement-independent numbers (for the parts list)
 const size = new THREE.Vector3()
 const center = new THREE.Vector3()
@@ -248,11 +252,11 @@ function disposeModel() {
   allMaterials = new Set()
   parts = []
   rows = []
+  partRows = []
   bomMeshes = []
   bomUnit = null
   bomDiag = 1
   bomLines = null
-  bomLeaf = null
   extGen++
   if (chrome) {
     chrome.files.update(null)
@@ -272,27 +276,24 @@ const PLUGIN_NAME = 'step-viewer-3d'
 // What is being opened: set before acceptBytes; the record in `current` carries it on. 'editor' = Orca opened the file;
 // 'drop', 'picker', 'paste' = the user did. Orca gives editors no file name, so only those have one.
 let incoming = { name: '', source: 'editor' }
-let prevCurrent = null // the record of the model on screen while another file is being read
+let displayed = null // the record whose model is on screen, even during another import
 let pendingIgnored = 0 // "n more files were ignored", shown once the new model is up
 
-// A load that fails: a file the user opened with a model on screen leaves that model alone and says why; otherwise the error replaces the view.
 function reject(text) {
   pendingIgnored = 0
-  if (incoming.source !== 'editor' && model) {
-    if (prevCurrent) {
-      current = prevCurrent
-      prevCurrent = null
-    }
-    if (lastStats) {
-      state.quality = lastStats.quality // the model on screen was built with this one
-      $('quality').value = state.quality
-    }
+  showBusy(false)
+  $('gate').hidden = true
+  current = displayed
+  if (model) {
+    setQuality(lastStats.quality)
     console.error(`${PLUGIN_NAME}: ${text.split('\n')[0]}`)
-    showStart(text, true)
+    if (incoming.source === 'editor') {
+      setMsg(text, true)
+      $('msg').classList.add('retained')
+    } else showStart(text, true)
     setStateAttr('ok')
     return
   }
-  if (incoming.source !== 'editor') current = null // free the bytes of a file that could not be shown
   fail(text)
 }
 function fail(text) {
@@ -364,9 +365,15 @@ function showBusy(on) {
   if (on) $('msg').className = 'msg hide' // not hideMsg(): that would report state "ok" while the converter runs
 }
 
+function setQuality(quality) {
+  state.quality = quality
+  $('quality').value = quality
+}
+
 function startRead() {
   if (!current) return
   stopJob()
+  const fromGate = $('gate').contains(document.activeElement)
   setStateAttr('loading')
   $('gate').hidden = true
   current.confirmed = true
@@ -374,14 +381,17 @@ function startRead() {
   const seq = current.seq
   const bytes = current.bytes
   const rec0 = current
+  incoming = rec0
   const unit = planUnit(detectStepUnit(bytes))
   const qualityAtStart = state.quality
   const params = converterParams(qualityAtStart, unit.linearUnit)
   const t0 = performance.now()
   const rec = takeWorker()
+  if (!rec) return reject(t('no_worker'))
   const me = { rec, worker: rec ? rec.worker : null, timer: 0, seq, onMsg: null, onFail: null }
   job = me
   showBusy(true)
+  if (fromGate) $('b-cancel').focus({ preventScroll: true })
   $('busy-text').textContent = t('starting')
   $('busy-hint').textContent = t('reading_hint')
   me.timer = setInterval(() => {
@@ -389,13 +399,18 @@ function startRead() {
   }, 500)
   const onDone = (msg) => {
     if (job !== me) return
+    const restoreFocus = document.activeElement === $('b-cancel')
     stopJob()
     showBusy(false)
     if (msg.type === 'error' && rec0.incomplete) return reject(t('step_incomplete', { size: F.mb(bytes.byteLength) }))
     if (msg.type === 'error') return reject(t('cannot_read', { size: F.mb(bytes.byteLength), why: msg.message === CONVERTER_FAILED ? t('converter_failed') : msg.message }))
-    buildModel({ ...msg, quality: qualityAtStart }, unit, bytes.byteLength, rec0)
+    try {
+      buildModel({ ...msg, quality: qualityAtStart }, unit, bytes.byteLength, rec0)
+    } catch (e) {
+      reject(t('unexpected_error', { why: String(e?.message || e).slice(0, 300) }))
+    }
+    if (restoreFocus && $('drop').hidden) canvas.focus({ preventScroll: true })
   }
-  if (!rec) return readInPage(me, bytes, params, t0, onDone)
   let started = false
   me.onMsg = (m) => {
     if (m.type === 'reading') {
@@ -405,58 +420,17 @@ function startRead() {
   }
   me.onFail = () => {
     if (job !== me) return
-    if (!started) return readInPage(me, bytes, params, t0, onDone) // the worker could not start: use the page
+    stopJob()
+    reject(t(started ? 'worker_failed' : 'no_worker'))
+  }
+  if (rec.failed) return me.onFail()
+  try {
+    const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) // ours stays for a re-read
+    rec.worker.postMessage({ type: 'read', buffer: copy, params }, [copy])
+  } catch {
     stopJob()
     reject(t('worker_failed'))
   }
-  if (rec.failed) return me.onFail()
-  const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) // the worker gets its own copy; ours stays for a re-read
-  rec.worker.postMessage({ type: 'read', buffer: copy, params }, [copy])
-}
-
-let pageOcct = null
-// Fallback when no worker can be started: the same converter on the page's thread.
-function readInPage(me, bytes, params, t0, onDone) {
-  dropWorker(me.rec)
-  me.rec = null
-  me.worker = null
-  $('busy-hint').textContent = t('no_worker')
-  const run = async () => {
-    try {
-      if (!window.occtimportjs) {
-        await new Promise((resolve, reject) => {
-          const s = document.createElement('script')
-          s.src = './vendor/occt/occt-import-js.js'
-          s.onload = resolve
-          s.onerror = () => reject(new Error('converter script not available'))
-          document.head.append(s)
-        })
-      }
-      pageOcct ??= (async () => {
-        // the WebAssembly is a plain file; one instance for all page-thread reads
-        const r = await fetch('./vendor/occt/occt-import-js.wasm')
-        if (!r.ok) throw new Error('converter file not available')
-        const wasmBinary = new Uint8Array(await r.arrayBuffer())
-        return window.occtimportjs({ wasmBinary })
-      })()
-      const occt = await pageOcct
-      await new Promise((r) => setTimeout(r, 50)) // let the busy message paint
-      const r = occt.ReadStepFile(new Uint8Array(bytes), params)
-      if (!r || !r.success) return onDone({ type: 'error', message: CONVERTER_FAILED })
-      const meshes = r.meshes.map((m) => ({
-        name: m.name || '',
-        color: m.color || null,
-        faces: (m.brep_faces || []).map((f) => ({ first: f.first, last: f.last, color: f.color || null })),
-        position: new Float32Array(m.attributes.position.array),
-        normal: m.attributes.normal ? new Float32Array(m.attributes.normal.array) : null,
-        index: new Uint32Array(m.index.array)
-      }))
-      onDone({ type: 'done', ms: performance.now() - t0, wasmMB: occt.HEAP8 ? occt.HEAP8.length / 1e6 : 0, root: r.root || null, meshes })
-    } catch (e) {
-      onDone({ type: 'error', message: String((e && e.message) || e).slice(0, 300) })
-    }
-  }
-  run()
 }
 
 // ---------- building the view ----------
@@ -469,7 +443,7 @@ function buildModel(msg, unit, fileBytes, rec) {
   if (!msg.meshes.length) return reject(t('no_shapes'))
   const group = new THREE.Group()
   const newParts = []
-  msg.meshes.forEach((m, i) => {
+  for (const m of msg.meshes) {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3))
     geo.setIndex(new THREE.BufferAttribute(m.index, 1))
@@ -501,7 +475,7 @@ function buildModel(msg, unit, fileBytes, rec) {
     mesh.name = m.name
     group.add(mesh)
     newParts.push({ obj: mesh, kind: 'mesh', name: m.name, tris: m.index.length / 3, verts: m.position.length / 3, faces: m.faces.length, ranges: m.faces, orig: mat, tint: null, visible: true, base })
-  })
+  }
   for (const p of newParts) {
     p.rangesSig = geoSig(p.obj.geometry)
     p.rangesOrig = p.ranges
@@ -517,15 +491,32 @@ function buildModel(msg, unit, fileBytes, rec) {
     for (const p of newParts) p.orig.dispose()
     return reject(t('bad_coords'))
   }
-  // A file the user opened is a new subject: fit the camera. A re-read of the same document keeps the view.
-  const prevView = firstFrame || rec.source !== 'editor' ? null : { pos: camera.position.clone(), target: controls.target.clone() }
-  prevCurrent = null // the new model replaces the old one: the old record is not needed any more
+  const newRows = buildRows(msg.root, msg.meshes.map((m) => m.name), (n) => t('part_n', { n }))
+  // A quality change or reload of the editor document keeps the camera.
+  const sameDocument = rec.source === 'editor' && displayed?.source === 'editor'
+  const lightweight = rec !== displayed && !sameDocument && (rec.large || summarizeParts(newParts).tris > WARN_TRIS)
+  const prevView = !firstFrame && (rec === displayed || sameDocument) ? { pos: camera.position.clone(), target: controls.target.clone() } : null
   disposeModel()
   model = group
+  displayed = rec
+  lastStats = { quality: msg.quality, readMs: msg.ms, buildMs: 0, wasmMB: msg.wasmMB, fileBytes, name: rec.name, source: rec.source, incomplete: rec.incomplete }
   modelRoot.add(model)
   parts = newParts
-  rows = buildRows(msg.root, msg.meshes.map((m) => m.name), (n) => t('part_n', { n }))
-  bomMeshes = msg.meshes.map((m) => ({ name: m.name, faces: m.faces.length, sig: meshSignature(m.position, m.index), get measures() { if (!this._m) this._m = meshMeasures(m.position, m.index); return this._m }, get ext() { if (this._e === undefined) this._e = meshExtent(m.position, m.index); return this._e } })) // size and volume are worked out only when the extra columns are saved (the getter, once per part); the arrays stay referenced for that; // as the converter gave them: later tools do not change the parts list
+  rows = newRows
+  rows.forEach((row, i) => {
+    if (!row.group) partRows[row.meshes[0]] ??= i
+  })
+  // Keep the original arrays for the parts list even after editing the working copy.
+  bomMeshes = msg.meshes.map((m) => ({
+    name: m.name,
+    faces: m.faces.length,
+    get sig() { return (this.signature ??= meshSignature(m.position, m.index)) },
+    get measures() { return (this.dimensions ??= meshMeasures(m.position, m.index)) },
+    get ext() {
+      if (this.extent === undefined) this.extent = meshExtent(m.position, m.index)
+      return this.extent
+    }
+  }))
   tree.reset()
   allMaterials = new Set([...shading.shared, ...parts.map((p) => p.orig)])
   unitInfo = unit
@@ -545,9 +536,10 @@ function buildModel(msg, unit, fileBytes, rec) {
     firstFrame = false
   }
   applyMaterials() // keeps "Color by part" and the shading after a re-read
+  if (lightweight) state.edges = false
   applyEdges() // and the edges, made again for the new parts
   updateClip()
-  lastStats = { quality: msg.quality || state.quality, readMs: msg.ms, buildMs: performance.now() - t0, wasmMB: msg.wasmMB, fileBytes, name: rec.name, source: rec.source, incomplete: !!rec.incomplete }
+  lastStats.buildMs = performance.now() - t0
   buildStats()
   buildRowList()
   bomModelChanged()
@@ -562,7 +554,7 @@ function buildModel(msg, unit, fileBytes, rec) {
   if (partCard) partCard.invalidate()
   invalidateExport()
   if (rec.source === 'restore' && pendingView) {
-    applyView(pendingView)
+    applyView(lightweight ? { ...pendingView, edges: false } : pendingView)
     pendingView = null
     flash(t('keep_restored', { name: rec.name }))
   } else if (rec.source !== 'editor' && rec.source !== 'restore' && rec.name && rec.bytes) {
@@ -572,7 +564,7 @@ function buildModel(msg, unit, fileBytes, rec) {
   if (pendingIgnored > 0) {
     flash(t('drop_more', { n: pendingIgnored }))
     pendingIgnored = 0
-  }
+  } else if (lightweight) flash(t('lightweight_edges'))
   requestRender()
 }
 
@@ -882,6 +874,7 @@ function updateControls() {
   const c = controlsState({ kind: model ? 'mesh' : 'none', partCount: parts.length, step: true, shading: state.shading, selection: selRows.size })
   if (chrome) chrome.setFileKind(model ? 'mesh' : 'none')
   if (chrome) chrome.update(c, { hasModel: !!model, kind: model ? 'mesh' : 'none', studioActive: !!(studioUi && studioUi.isActive()), selectedName: selectedRow >= 0 && rows[selectedRow] ? rows[selectedRow].name : null })
+  refreshSelectionActions()
   syncMeasureBar()
   const tint = $('l-color')
   tint.disabled = !c.tint.enabled && c.tint.visible
@@ -940,16 +933,14 @@ const tree = createPartTree({
   },
   onSelect: (i, mode) => selectRow(i, false, mode),
   onIsolate: (i) => {
-    const keep = new Set(rows[i].meshes)
-    setAllVisible((_, k) => keep.has(k))
-    selectRow(i, false)
+    selectRow(i, false, 'ensure')
+    isolateSelected(false)
   },
   isMulti: () => multiSelect
 })
 
 // ---- the parts table and the small-parts filter (G-S1; part-bom-ui.js, the same in both viewers) ----
 let bomLines = null // buildBom with the part indices of every line, made once per model; `ext` is worked out in idle slices
-let bomLeaf = null // part index -> row of the tree that holds exactly that part
 let extGen = 0
 let bomUi = null
 let smallFilter = null
@@ -960,11 +951,15 @@ function bomLinesNow() {
 const bomOpen = () => !!$('bom-card') && $('bom-card').open
 function startExtents() { // the size of every line, a few milliseconds at a time (G-S1 spike, Node: 83 ms for 262 synthetic parts of about 1,900 triangles; real parts estimated)
   const gen = ++extGen
-  const lines = bomLinesNow()
+  let mesh = 0
   let at = 0
   const slice = () => {
     if (gen !== extGen) return
     const t0 = performance.now()
+    // Let the first frame draw before grouping by the mesh signatures.
+    while (mesh < bomMeshes.length && performance.now() - t0 < 8) void bomMeshes[mesh++].sig
+    if (mesh < bomMeshes.length) return void setTimeout(slice, 0)
+    const lines = bomLinesNow()
     while (at < lines.length && performance.now() - t0 < 8) {
       const l = lines[at++]
       l.ext = bomMeshes[l.meshes[0]].ext || null
@@ -973,26 +968,21 @@ function startExtents() { // the size of every line, a few milliseconds at a tim
     if (smallFilter) smallFilter.refresh()
     if (bomUi && bomOpen()) bomUi.render()
   }
-  setTimeout(slice, 0)
+  requestAnimationFrame(() => setTimeout(slice, 0))
 }
 function bomModelChanged() {
   bomLines = null
-  bomLeaf = null
   if (!bomUi) return
+  bomUi.reset()
   smallFilter.reset()
   if (!parts.length) return
   startExtents()
-  if (bomOpen()) bomUi.render()
+  // An open table must not show rows of the previous model while the sizes load.
+  $('bom-card').open = false
 }
 // A click in the table: select every part of the line(s). The selection stays row based (selRows), so a line becomes the rows of its parts.
 function selectFromTable(list, mode) {
-  if (!bomLeaf) {
-    bomLeaf = new Map()
-    rows.forEach((r, i) => {
-      if (!r.group && r.meshes.length === 1) bomLeaf.set(r.meshes[0], i)
-    })
-  }
-  const target = [...new Set(list.map((k) => bomLeaf.get(k)).filter((i) => i !== undefined))]
+  const target = [...new Set(list.map((k) => partRows[k]).filter((i) => i !== undefined))]
   if (!target.length) return
   if (mode === 'toggle') {
     const all = target.every((i) => selRows.has(i))
@@ -1064,14 +1054,15 @@ function setAllVisible(fn) {
   parts.forEach((p, i) => setVisible([i], fn(p, i), false))
   if (smallFilter) smallFilter.paint()
   invalidateExport() // once, not per part
-  buildRowList()
+  tree.updateVisibility()
   requestRender()
 }
 
-$('l-all').onclick = () => {
+function showAllParts() {
   if (smallFilter) smallFilter.reset() // "show all" also switches the size filter off
   setAllVisible(() => true)
 }
+$('l-all').onclick = showAllParts
 $('l-none').onclick = () => setAllVisible(() => false)
 $('l-inv').onclick = () => setAllVisible((p) => !p.visible)
 $('l-color').onclick = () => {
@@ -1098,7 +1089,7 @@ function selectRow(i, scroll, mode = 'replace') {
     }
   } else if (mode === 'range' && selectedRow >= 0) {
     for (let k = Math.min(selectedRow, i); k <= Math.max(selectedRow, i); k++) selRows.add(k)
-  } else if (selRows.size === 1 && selRows.has(i) && !scroll) {
+  } else if (mode === 'replace' && selRows.size === 1 && selRows.has(i) && !scroll) {
     selRows.clear() // the only selected row again: gone
     selectedRow = -1
   } else {
@@ -1151,12 +1142,42 @@ function fitView() {
 }
 function isolateSelected(all) {
   if (!parts.length) return
-  if (all || !selRows.size) setAllVisible(() => true)
-  else {
-    const keep = new Set(selectedIndices())
-    setAllVisible((_, i) => keep.has(i))
-  }
+  if (all) return showAllParts()
+  if (!selRows.size) return
+  const keep = new Set(selectedIndices())
+  setAllVisible((_, i) => keep.has(i))
 }
+
+function refreshSelectionActions() {
+  const row = rows[selectedRow]
+  $('b-isolate-selection').disabled = !row
+  $('b-focus-view').disabled = !row
+  $('selection-path').hidden = !row
+  $('selection-path').textContent = row
+    ? t('selection_path', { path: [...ancestors(rows, selectedRow).reverse(), selectedRow].map((i) => rows[i].name).join(' › ') })
+    : ''
+}
+
+function focusSelectedTreeRow() {
+  shell.setPanelOpen(true, false)
+  chrome.selectTabOf('parts')
+  if (selectedRow < 0) {
+    $('parts').querySelector('.part[tabindex="0"]')?.focus()
+    return
+  }
+  tree.reveal(selectedRow)
+  if (!$('parts').querySelector(`[data-i="${selectedRow}"]`) && $('filter').value) {
+    $('filter').value = ''
+    tree.render()
+    tree.reveal(selectedRow)
+  }
+  tree.focusRow(selectedRow)
+}
+canvas.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || parts.length < 2) return
+  e.preventDefault()
+  focusSelectedTreeRow()
+})
 
 // A click in the view picks the most specific list row that contains the mesh under the cursor.
 const ray = new THREE.Raycaster()
@@ -1185,11 +1206,7 @@ canvas.addEventListener('pointerup', (e) => {
   }
   if (!hit) return multiSelect ? undefined : selectRow(-1, false) // a click on nothing does not clear while choosing several
   const k = parts.findIndex((p) => p.obj === hit.object)
-  let best = -1
-  rows.forEach((row, i) => {
-    if (row.meshes.includes(k) && (best < 0 || row.meshes.length < rows[best].meshes.length)) best = i
-  })
-  selectRow(best, true, e.metaKey || e.ctrlKey || e.shiftKey || multiSelect ? 'toggle' : 'replace')
+  selectRow(partRows[k] ?? -1, true, e.metaKey || e.ctrlKey || e.shiftKey || multiSelect ? 'toggle' : 'replace')
 })
 
 // ---------- section plane ----------
@@ -1529,31 +1546,43 @@ $('up').onchange = (e) => {
   invalidateExport()
 }
 $('quality').onchange = (e) => {
-  state.quality = e.target.value
+  setQuality(e.target.value)
   prefs.quality = state.quality
   savePrefs()
   if (current) gateOrRead()
 }
-$('b-cancel').onclick = () => {
+function cancelRead() {
+  loadSeq++ // also ignores a pending File.arrayBuffer() result
   stopJob()
   showBusy(false)
+  $('gate').hidden = true
+  pendingIgnored = 0
   if (model) {
-    pendingIgnored = 0
-    if (prevCurrent) {
-      current = prevCurrent // a later quality change re-reads the model on screen, not the cancelled file
-      prevCurrent = null
-    }
-    state.quality = lastStats.quality // the model on screen was built with this one
-    $('quality').value = state.quality
+    current = displayed
+    setQuality(lastStats.quality)
+    hideMsg()
+    flash(t('load_cancelled'))
+    canvas.focus({ preventScroll: true })
     return
   }
-  setMsg(t('cancelled'))
+  if (!current) return showStart(t('load_cancelled'))
+  $('msg').className = 'msg hide'
+  setStateAttr('cancelled')
   $('gate-text').textContent = t('cancelled')
+  $('b-go').textContent = t('retry_load')
+  $('b-gate-cancel').hidden = true
   $('gate').hidden = false
   shell.setPanelOpen(true, false)
   shell.openSection('quality-sec')
+  $('b-go').focus({ preventScroll: true })
 }
-$('b-go').onclick = () => startRead()
+$('b-cancel').onclick = cancelRead
+$('b-gate-cancel').onclick = cancelRead
+$('b-go').onclick = () => {
+  if (!current) return
+  if ($('b-gate-cancel').hidden) gateOrRead()
+  else startRead()
+}
 // What each key does (the keys themselves are the table in shared/keymap.js; an action this viewer does not have is not listed)
 const zoomBy = (k) => {
   if (!model) return
@@ -1593,7 +1622,12 @@ const KEY_ACTIONS = {
     if (shell.closePopover()) return // an open popover (More) closes first
     if (chrome.closeExport()) return // then the export dialog
     if (chrome.closeKeys()) return // and the list of shortcuts
-    if (!$('drop').hidden && model) hideStart()
+    if ((!$('gate').hidden && !$('b-gate-cancel').hidden) || !$('busy').hidden) cancelRead()
+    else if (!$('drop').hidden && model) {
+      hideStart()
+      canvas.focus({ preventScroll: true })
+    }
+    else if ($('msg').classList.contains('retained')) hideMsg()
     else if (state.measure) setMeasure(false)
     else if (selRows.size) selectRow(-1, false)
   },
@@ -1625,7 +1659,7 @@ async function closeModel() {
   loadSeq++ // a file that is still being read is dropped
   stopJob()
   current = null
-  prevCurrent = null
+  displayed = null
   pendingIgnored = 0
   lastStats = null
   tree.reset()
@@ -1677,12 +1711,19 @@ function gateOrRead() {
   if (needBig || needFine) {
     stopJob()
     showBusy(false)
-    hideMsg()
+    $('msg').className = 'msg hide'
+    setStateAttr('awaiting-confirmation')
     const gb = memoryEstimateGB(bytes)
-    $('gate-text').textContent = t('memory_warn', { size: F.mb(bytes), gb: F.dec(gb, 1) }) + (state.quality === 'fine' ? ' ' + t('memory_warn_fine') : '')
+    const notes = [t('memory_warn', { size: F.mb(bytes), gb: F.dec(gb, 1) })]
+    if (needBig) notes.push(t('lightweight_start'))
+    if (state.quality === 'fine') notes.push(t('memory_warn_fine'))
+    $('gate-text').textContent = notes.join(' ')
+    $('b-go').textContent = t('load_quality', { quality: t('q_' + state.quality) })
+    $('b-gate-cancel').hidden = false
     $('gate').hidden = false
     shell.setPanelOpen(true, false) // the gate lives in the panel: show it, without remembering the choice
     shell.openSection('quality-sec') // and its section, in case the person had folded it
+    if (document.activeElement !== $('quality')) $('b-gate-cancel').focus({ preventScroll: true })
     return
   }
   startRead()
@@ -1786,6 +1827,7 @@ function onDocument(d) {
   $('b-close').hidden = !(c.kind === 'text' && isStartText(c.text)) // not in the editor tab of a project file (the tab is the file)
   // STEP is a text format: Orca hands text files to an editor as text (a "bytes" editor is not shown for them).
   if (c.kind === 'text' && isStartText(c.text)) {
+    loadSeq++
     stopJob()
     showBusy(false)
     return startOrRestore() // the start file ("new STEP viewer"): an empty page that takes dropped files
@@ -1804,8 +1846,11 @@ function acceptBytes(bytes, inc, seqArg) {
   if (!bytes) return reject(t('not_step'))
   if (bytes.byteLength === 0) return reject(t('empty'))
   if (!looksLikeStep(bytes)) return reject(t('not_step'))
-  if (model && !prevCurrent && inc.source !== 'editor') prevCurrent = current // the model on screen keeps its record until the new one is up
-  current = { bytes, seq, name: inc.name, source: inc.source, confirmed: false, fineConfirmed: false, incomplete: !stepIsComplete(bytes) } // a file without its END line is read anyway: a warning if that works, the reason if it does not
+  if (bytes.byteLength > HARD_MAX_BYTES) return reject(t('too_big', { size: F.mb(bytes.byteLength), max: F.mb(HARD_MAX_BYTES) }))
+  const large = bytes.byteLength > WARN_BYTES
+  current = { bytes, seq, name: inc.name, source: inc.source, large, confirmed: false, fineConfirmed: false, incomplete: !stepIsComplete(bytes) }
+  const liveEditor = inc.source === 'editor' && displayed?.source === 'editor'
+  setQuality(liveEditor ? lastStats.quality : large ? 'coarse' : preferredQuality())
   gateOrRead()
 }
 
@@ -1857,6 +1902,7 @@ function logState() {
       up: state.up,
       quality: lastStats.quality,
       readMs: Math.round(lastStats.readMs),
+      buildMs: Math.round(lastStats.buildMs),
       converterMB: Math.round(lastStats.wasmMB)
     })
   )
@@ -1871,16 +1917,19 @@ async function openFiles(fileList, source) {
   hideStart() // the file is accepted: the busy panel, the memory gate and any result are visible, the start card is not in the way
   const seq = ++loadSeq
   const inc = { name: file.name, source }
-  setMsg(t('loading', { type: 'STEP', size: F.mb(file.size) }))
+  incoming = inc
+  stopJob()
+  current = null
+  $('gate').hidden = true
+  showBusy(true)
+  $('busy-text').textContent = t('loading', { type: 'STEP', size: F.mb(file.size) })
+  $('busy-hint').textContent = ''
   setStateAttr('loading')
   let buf
   try {
     buf = await file.arrayBuffer()
   } catch (e) {
-    if (seq === loadSeq) {
-      incoming = inc
-      reject(t('read_failed', { why: String((e && e.message) || e).slice(0, 200) }))
-    }
+    if (seq === loadSeq) reject(t('read_failed', { why: String((e && e.message) || e).slice(0, 200) }))
     return
   }
   if (seq !== loadSeq) return // another file was opened while this one was being read
@@ -1947,6 +1996,27 @@ $('b-open').onclick = () => $('file-input').click()
 new ResizeObserver(resize).observe($('stage'))
 // the toolbar, the side tabs and the measuring bar are built from the page's elements (chrome-layout.js), before the shell wires them
 chrome = buildChrome({ t, locale, version: PLUGIN_VERSION, step: true, tabPref: { get: () => prefs.tab, set: (v) => ((prefs.tab = v), savePrefs()) } })
+const partActions = document.createElement('div')
+partActions.className = 'step-part-actions'
+const pathLabel = document.createElement('p')
+pathLabel.id = 'selection-path'
+pathLabel.className = 'hint'
+pathLabel.hidden = true
+pathLabel.setAttribute('role', 'status')
+for (const [id, label, action] of [
+  ['b-isolate-selection', 'isolate_parts', () => isolateSelected(false)],
+  ['b-show-all-parts', 'show_all_parts', showAllParts],
+  ['b-focus-view', 'focus_view', () => canvas.focus({ preventScroll: true })]
+]) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.id = id
+  button.textContent = t(label)
+  button.onclick = action
+  partActions.append(button)
+}
+$('tree-wrap').before(pathLabel, partActions)
+refreshSelectionActions()
 initBomUi() // the hosts of the parts table and the size filter exist now (chrome-layout.js)
 const shell = initShell({ getPrefs: () => prefs, savePrefs, onLayout: resize, popovers: chrome.popovers })
 chrome.hooks.fitAll = () => resetView()

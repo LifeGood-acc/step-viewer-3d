@@ -83,15 +83,18 @@
   <details class="sec" id="quality-sec" data-key="quality" data-always open data-open-default>
     <summary><span data-i18n="quality">Mesh quality</span></summary>
     
-    <select id="quality">
+    <select id="quality" data-i18n-aria="quality">
       <option value="coarse" data-i18n="q_coarse">Coarse (fast)</option>
       <option value="normal" data-i18n="q_normal" selected>Normal</option>
       <option value="fine" data-i18n="q_fine">Fine (slow, large)</option>
     </select>
     <p class="hint" data-i18n="quality_hint"></p>
     <div id="gate" class="warn" hidden>
-      <div id="gate-text"></div>
-      <div class="row wrap"><button id="b-go" data-i18n="load_anyway">Load anyway</button></div>
+      <div id="gate-text" role="status"></div>
+      <div class="row wrap">
+        <button id="b-go" type="button" aria-describedby="gate-text" data-i18n="load_anyway">Load anyway</button>
+        <button id="b-gate-cancel" type="button" data-i18n="cancel">Cancel</button>
+      </div>
     </div>
   </details>
   <details class="sec" id="stats-sec" data-key="stats" open data-open-default hidden>

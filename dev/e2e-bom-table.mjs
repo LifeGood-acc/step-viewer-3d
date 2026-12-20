@@ -160,6 +160,10 @@ try {
   check(range === '0', 'Show all switches the size filter off')
   const off2 = await page.evaluate(() => document.querySelectorAll('#parts .part.off').length)
   check(off2 === 0, 'and nothing is dimmed')
+  await page.evaluate(() => { const r = document.getElementById('small-range'); r.value = '1.5'; r.dispatchEvent(new Event('input')) })
+  await page.click('#b-show-all-parts')
+  check(await page.inputValue('#small-range') === '0', 'the labelled Show all action also resets the size filter')
+  check((await page.textContent('#bom-count')) === linesAfter, 'Show all leaves the parts table tally unchanged')
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors[0] : ''}`)
 
   // ---- a long table draws only a window of its rows

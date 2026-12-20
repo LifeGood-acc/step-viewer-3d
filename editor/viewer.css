@@ -19,4 +19,7 @@ body { --orca-ring: var(--on-text); }
 @media (prefers-reduced-motion: reduce) { .progress span { animation: none; width: 100%; opacity: .5; } } /* "reduce motion": no moving bar, a calm half-filled track */
 .msg.busy { pointer-events: none; }
 .msg.busy button { pointer-events: auto; }
+.msg.err.retained { pointer-events: none; }
+.step-part-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 4px 8px; }
+#selection-path { overflow-wrap: anywhere; }
 
