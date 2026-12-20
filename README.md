@@ -77,7 +77,7 @@ Several files at once: the first supported one opens, the rest are reported as i
 (other 3D formats point to the companion plugin).
 
 **For an agent:** every time a model is shown the viewer logs one line, `step-viewer-3d-state {...json...}` (file name when it was
-dropped or picked, bytes, parts, faces, triangles, size along the file's own axes, unit, quality, read time, first rendered frame, converter memory). The first-frame timing includes local file reading for picked or dropped files and excludes time spent waiting for confirmation. Read it with
+dropped or picked, bytes, parts, faces, triangles, size along the file's own axes, unit, quality, read time, time until the first completed render call, converter memory). The `firstViewMs` timing includes local file reading for picked or dropped files and excludes the wait for confirmation. Its endpoint is the return of the renderer call while the graphics context is available. Read it with
 `orca plugin logs local.step-viewer-3d --json` (the key is `<publisher>.step-viewer-3d` for an installed plugin). The picture of the
 panel is available with `orca plugin shot <key> --panel viewer`. Limits: the plugin has no permissions, so it cannot write a file or
 learn a path (Orca gives frames only the file name of a dropped file, never its location); warnings and errors are the only console

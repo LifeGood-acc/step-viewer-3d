@@ -75,7 +75,7 @@ Mehrere Dateien gleichzeitig: Die erste unterstützte wird geöffnet, die übrig
 (bei anderen 3D-Formaten wird auf das ergänzende Plugin verwiesen).
 
 **Für einen Agenten:** Jedes Mal, wenn ein Modell angezeigt wird, protokolliert der Viewer eine Zeile `step-viewer-3d-state {...json...}` (Dateiname beim
-Ablegen oder Auswählen, Byte, Teile, Flächen, Dreiecke, Größe entlang der dateieigenen Achsen, Einheit, Qualität, Lesezeit, Zeit bis zum ersten gezeichneten Bild, Konverterspeicher). Die Zeit bis zum ersten Bild umfasst das Einlesen abgelegter oder ausgewählter Dateien. Die Wartezeit auf die Bestätigung zählt dabei nicht. Lies sie mit
+Ablegen oder Auswählen, Byte, Teile, Flächen, Dreiecke, Größe entlang der dateieigenen Achsen, Einheit, Qualität, Lesezeit, Zeit bis zum ersten abgeschlossenen Renderaufruf, Konverterspeicher). `firstViewMs` umfasst das Einlesen abgelegter oder ausgewählter Dateien und endet, wenn der Renderaufruf bei verfügbarem Grafikkontext zurückkehrt. Die Bestätigungswartezeit bleibt außen vor. Lies sie mit
 `orca plugin logs local.step-viewer-3d --json` (bei einem installierten Plugin lautet der Schlüssel `<publisher>.step-viewer-3d`). Ein Bild des
 Panels ist über `orca plugin shot <key> --panel viewer` verfügbar. Grenzen: Das Plugin hat keine Berechtigungen, kann also weder eine Datei schreiben noch
 einen Pfad erfahren (Orca gibt Frames nur den Dateinamen einer abgelegten Datei, nie ihren Speicherort); Warnungen und Fehler sind die einzigen Konsolenstufen,

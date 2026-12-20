@@ -84,13 +84,50 @@ if (process.argv[2] === '--fixtures') {
     const stage = page.locator('#gl')
     const path = page.locator('#selection-path')
     const settled = () => page.waitForFunction(() => document.documentElement.dataset.state === 'ok' && document.getElementById('busy').hidden, null, { timeout: 120000 })
+    const manualEdgesFailure = async (preference) => {
+      await page.evaluate(async () => {
+        const { BufferGeometry } = await import('three')
+        const proto = BufferGeometry.prototype
+        const setAttribute = proto.setAttribute
+        const parts = window.__h.parts
+        const before = parts.map((p) => [p.edgeObj, p.edgeSig, p.obj.children.length, p.obj.material, p.obj.material.polygonOffset])
+        const disposed = new Set()
+        let attempts = 0
+        proto.setAttribute = function (name, value) {
+          if (name === 'position' && new Error().stack.includes('at prepareEdges')) {
+            this.addEventListener('dispose', () => disposed.add(this))
+            if (++attempts === 2) throw new Error('test: second manual CAD edge failed')
+          }
+          return setAttribute.call(this, name, value)
+        }
+        window.endManualFault = () => {
+          proto.setAttribute = setAttribute
+          const sameParts = parts.every((p, i) => {
+            const [lines, sig, children, material, offset] = before[i]
+            return p.edgeObj === lines && p.edgeSig === sig && p.obj.children.length === children &&
+              p.obj.material === material && p.obj.material.polygonOffset === offset
+          })
+          return { sameParts, attempts, disposed: disposed.size, preference: window.__h.state.edges }
+        }
+      })
+      await page.locator('#b-look').click()
+      const checkbox = page.getByRole('checkbox', { name: 'Kanten zeigen', exact: true })
+      assert.equal(await checkbox.isChecked(), false)
+      await checkbox.click()
+      const result = await page.evaluate(() => window.endManualFault())
+      assert.deepEqual(result, { sameParts: true, attempts: 2, disposed: 2, preference })
+      assert.match(await page.locator('#msg-text').textContent(), /second manual CAD edge failed/)
+      assert.equal(await checkbox.isChecked(), false)
+      assert.equal(await page.locator('#b-edges').getAttribute('aria-pressed'), 'false')
+      await page.locator('#b-look-done').click()
+    }
     const expectLoaded = async (count, name) => {
       await settled()
       assert.equal(stats.length, count)
       assert.equal(stats.at(-1).file, name)
       const { firstViewMs, readMs, buildMs } = stats.at(-1)
       assert.ok(firstViewMs >= readMs + buildMs - 1, 'First-view time includes conversion and scene construction')
-      assert.equal(await page.evaluate(() => window.lastRenderedPart === window.__h.parts[0].obj), true)
+      assert.equal(await page.evaluate(() => window.renderedMeshes.has(window.__h.parts[0].obj)), true)
     }
 
     await page.goto(`http://127.0.0.1:${port}/h/index.html?nodoc=1&lang=de`)
@@ -98,11 +135,80 @@ if (process.argv[2] === '--fixtures') {
     await page.evaluate(() => {
       const { renderer } = window.__h
       const render = renderer.render
-      renderer.render = function (...args) {
-        render.apply(this, args)
-        window.lastRenderedPart = window.__h.parts[0]?.obj
+      renderer.render = function (scene, camera) {
+        render.call(this, scene, camera)
+        const meshes = new Set()
+        scene.traverseVisible((obj) => { if (obj.isMesh) meshes.add(obj) })
+        if (document.documentElement.dataset.state === 'rendering') window.renderedMeshes = meshes
       }
     })
+    const renderFailure = async (file, fault) => {
+      await page.evaluate(async (fault) => {
+        const { BufferGeometry } = await import('three')
+        const view = window.__h
+        const oldParts = view.parts
+        const oldCamera = view.camera.position.toArray()
+        const oldMeasures = view.measure.store.list()
+        const oldMeasure = view.measure.store.selected()
+        const oldSelection = document.getElementById('selection-path').textContent
+        const renderer = view.renderer
+        const draw = renderer.render
+        const gl = renderer.getContext()
+        const isLost = gl.isContextLost
+        const setAttribute = BufferGeometry.prototype.setAttribute
+        const created = new Set()
+        const disposed = new Set()
+        let draws = 0
+        let lose = false
+        BufferGeometry.prototype.setAttribute = function (name, value) {
+          if (name === 'position' && /\b(makePart|makeHelpers|prepareEdges)\b/.test(new Error().stack)) {
+            created.add(this)
+            this.addEventListener('dispose', () => disposed.add(this))
+          }
+          return setAttribute.call(this, name, value)
+        }
+        gl.isContextLost = function () {
+          if (fault === 'before' && document.documentElement.dataset.state === 'rendering') lose = true
+          return lose || isLost.call(this)
+        }
+        renderer.render = function (...args) {
+          if (document.documentElement.dataset.state !== 'rendering') return draw.apply(this, args)
+          draws++
+          draw.apply(this, args)
+          if (fault === 'after') lose = true
+          if (fault === 'throw') throw new Error('test: first renderer call failed')
+        }
+        window.endRenderFailure = () => {
+          renderer.render = draw
+          gl.isContextLost = isLost
+          BufferGeometry.prototype.setAttribute = setAttribute
+          const sameParts = view.parts === oldParts
+          const measurements = view.measure.store.list()
+          const sameMeasurement = view.measure.store.selected() === oldMeasure && measurements.length === oldMeasures.length &&
+            measurements.every((m, i) => m === oldMeasures[i])
+          const sameSelection = document.getElementById('selection-path').textContent === oldSelection
+          const sameCamera = JSON.stringify(view.camera.position.toArray()) === JSON.stringify(oldCamera)
+          return { draws, created: created.size, disposed: disposed.size, sameParts, sameMeasurement, sameSelection, sameCamera }
+        }
+      }, fault)
+      await open(file)
+      await page.locator('#drop-note').waitFor()
+      assert.match(await page.locator('#drop-note').textContent(), fault === 'throw' ? /first renderer call failed/ : /Grafikkontext/)
+      const result = await page.evaluate(() => window.endRenderFailure())
+      assert.equal(result.draws, fault === 'before' ? 0 : 1)
+      assert.ok(result.created > 0)
+      assert.equal(result.disposed, result.created)
+      assert.ok(result.sameParts && result.sameMeasurement && result.sameSelection && result.sameCamera)
+      assert.equal(await page.locator('#busy').isHidden(), true)
+      if (fault !== 'throw') {
+        await stage.dispatchEvent('webglcontextrestored')
+        await settled()
+      }
+    }
+
+    await renderFailure(files.twins, 'throw')
+    assert.equal(stats.length, 0)
+    assert.equal(await page.locator('#b-pick').isEnabled(), true)
     await open(files.twins)
     await expectLoaded(1, 'same-name.step')
     await page.locator('#tp-parts').waitFor()
@@ -160,10 +266,10 @@ if (process.argv[2] === '--fixtures') {
       let edges = 0
       proto.setAttribute = function (name, value) {
         const stack = new Error().stack
-        if (name === 'position' && /\b(makePart|makeHelpers|buildEdges)\b/.test(stack)) {
+        if (name === 'position' && /\b(makePart|makeHelpers|prepareEdges)\b/.test(stack)) {
           allocated.add(this)
           this.addEventListener('dispose', () => disposed.add(this))
-          if (stack.includes('at buildEdges') && ++edges === 2) throw new Error('test: second CAD edge failed')
+          if (stack.includes('at prepareEdges') && ++edges === 2) throw new Error('test: second CAD edge failed')
         }
         return setAttribute.call(this, name, value)
       }
@@ -192,6 +298,15 @@ if (process.argv[2] === '--fixtures') {
     await page.keyboard.press('Escape')
     console.log('DE: A late edge failure preserves model, measurement and selection and disposes staged geometry')
 
+    for (const fault of ['throw', 'before', 'after']) {
+      await renderFailure(files.plate, fault)
+      assert.equal(stats.length, 1)
+      assert.equal(await visible(), 8)
+      assert.equal(await pins.last().getAttribute('aria-selected'), 'true')
+      await page.keyboard.press('Escape')
+    }
+    console.log('DE: First render failure and loss on either side of render preserve the live scene and report no new success')
+
     await open(files.large)
     await page.locator('#b-gate-cancel').waitFor()
     assert.equal(await page.locator('#quality').inputValue(), 'coarse')
@@ -209,6 +324,7 @@ if (process.argv[2] === '--fixtures') {
     assert.equal(stats.at(-1).quality, 'coarse')
     assert.equal(await page.locator('#b-edges').getAttribute('aria-pressed'), 'false')
     assert.equal(await page.evaluate(() => window.__h.state.edges), true)
+    await manualEdgesFailure(true)
     console.log('Assembly first view', JSON.stringify(stats.at(-1)))
 
     await open(files.invalid)
@@ -259,6 +375,10 @@ if (process.argv[2] === '--fixtures') {
     await open(files.twins)
     await expectLoaded(4, 'same-name.step')
     assert.equal(await page.locator('#b-edges').getAttribute('aria-pressed'), 'false')
+    await manualEdgesFailure(false)
+    await page.locator('#b-edges').evaluate((button) => button.click())
+    assert.equal(await page.locator('#b-edges').getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.evaluate(() => window.__h.parts.every((p) => p.edgeObj?.visible)), true)
     console.log('DE: The converter acknowledged read, its worker terminated on cancel, and the same file reopened')
 
     await page.close()

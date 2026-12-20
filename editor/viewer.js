@@ -141,20 +141,28 @@ let syncLooks = null // marks the chosen look tile
 const helpers = new THREE.Group()
 scene.add(helpers)
 // "Mesh over the surface": a line object per mesh, in the helpers (not in the model: exports and part numbers never see it)
-const meshOver = createMeshOverlay({ THREE, parent: helpers, getMeshes: () => parts.flatMap((p) => { const r = []; if (p.obj) p.obj.traverse((o) => o.isMesh && r.push(o)); return r }) })
+const meshOver = createMeshOverlay({ THREE, parent: helpers, getMeshes: () => (renderCandidate?.newParts ?? parts).flatMap((p) => { const r = []; if (p.obj) p.obj.traverse((o) => o.isMesh && r.push(o)); return r }) })
 meshOver.install(scene)
 if (typeof window.__mv3dHook === 'function') window.__mv3dHook({ renderer, scene, camera, controls, get partCard() { return partCard }, get parts() { return parts }, get rows() { return rows }, get measure() { return measure }, get helpers() { return helpers }, get modelRoot() { return modelRoot }, get chrome() { return chrome }, get state() { return state }, get exportCtx() { return exportCtx }, get smallFilter() { return smallFilter }, viewFrame: () => viewFrame() }) // test tooling only
 
 // A lost WebGL context (GPU reset, too many contexts) is recoverable: three.js re-uploads what it needs after restore.
 let glLost = false
+let contextLosses = 0
+const contextUnavailable = () => glLost || renderer.getContext().isContextLost()
 canvas.addEventListener('webglcontextlost', (e) => {
   e.preventDefault()
   glLost = true
+  contextLosses++
+  if (renderCandidate) return // the import reports the failure after it has restored the old scene
   setMsg(t('gl_lost'), true)
 })
 canvas.addEventListener('webglcontextrestored', () => {
   glLost = false
-  if ($('msg-text').textContent === t('gl_lost')) {
+  if (studioUi) studioUi.refresh()
+  if (document.documentElement.dataset.state === 'context-lost') {
+    setStateAttr(model ? 'ok' : incoming.source === 'editor' ? 'error' : 'start')
+  }
+  if (!job && !pendingFrame && !$('msg').classList.contains('hide') && $('msg-text').textContent === t('gl_lost')) {
     // only take our own message down; a load error or the memory gate that came since stays
     if (model) hideMsg()
     else setMsg(t('waiting'))
@@ -174,16 +182,19 @@ window.addEventListener('pagehide', () => {
 })
 
 let wantRender = false
+let pendingFrame = null
+let renderCandidate = null
 function requestRender() {
-  if (wantRender || glLost) return
+  if (wantRender || (glLost && !pendingFrame)) return
   wantRender = true
   requestAnimationFrame(() => {
     wantRender = false
-    renderer.render(scene, camera)
-    if (model && lastStats.firstViewMs === null) {
-      lastStats.firstViewMs = lastStats.fileReadMs + performance.now() - lastStats.readStartedAt
-      logState()
-      if (document.documentElement.dataset.state === 'rendering') setStateAttr('ok')
+    if (pendingFrame) {
+      const frame = pendingFrame
+      pendingFrame = null
+      finishImport(frame)
+    } else if (!contextUnavailable()) {
+      renderer.render(scene, camera)
     }
     viewFrame()
   })
@@ -367,6 +378,10 @@ function dropWorker(rec) {
 warm = typeof orca.document === 'object' && orca.document ? spawnWorker() : null // a panel has no file coming: start the worker when one is chosen
 
 function stopJob() {
+  if (pendingFrame) {
+    pendingFrame.prepared.release()
+    pendingFrame = null
+  }
   if (!job) return
   clearInterval(job.timer)
   dropWorker(job.rec)
@@ -414,7 +429,6 @@ function startRead() {
     if (job !== me) return
     const restoreFocus = document.activeElement === $('b-cancel')
     stopJob()
-    showBusy(false)
     if (msg.type === 'error' && rec0.incomplete) return reject(t('step_incomplete', { size: F.mb(bytes.byteLength) }))
     if (msg.type === 'error') return reject(t('cannot_read', { size: F.mb(bytes.byteLength), why: msg.message === CONVERTER_FAILED ? t('converter_failed') : msg.message }))
     if (!msg.meshes.length) return reject(t('no_shapes'))
@@ -424,8 +438,11 @@ function startRead() {
     } catch (e) {
       return reject(t('unexpected_error', { why: String(e?.message || e).slice(0, 300) }))
     }
-    commitModel(prepared, msg, unit, rec0, qualityAtStart, t0)
-    if (restoreFocus && $('drop').hidden) canvas.focus({ preventScroll: true })
+    pendingFrame = { prepared, msg, unit, rec: rec0, quality: qualityAtStart, readStartedAt: t0, restoreFocus }
+    $('busy-text').textContent = t('building')
+    $('busy-hint').textContent = ''
+    setStateAttr('rendering')
+    requestRender()
   }
   let started = false
   me.onMsg = (m) => {
@@ -499,6 +516,13 @@ function prepareModel(msg, rec) {
     owned.add(resource)
     return resource
   }
+  const release = () => {
+    for (const resource of owned) {
+      shading.flatSet.delete(resource)
+      resource.dispose()
+    }
+    owned.clear()
+  }
   try {
     const group = new THREE.Group()
     const newParts = msg.meshes.map((m) => makePart(m, own))
@@ -545,26 +569,106 @@ function prepareModel(msg, rec) {
     const preferredEdges = typeof restoredView?.edges === 'boolean' ? restoredView.edges : state.edges
     if (!lightweight && preferredEdges) {
       lineMat ??= own(new THREE.LineBasicMaterial({ color: edgeColor() }))
-      skipped = buildEdges(newParts, lineMat, own)
+      const preparedEdges = prepareEdges(newParts, lineMat, own)
+      attachEdges(preparedEdges.entries)
+      skipped = preparedEdges.skipped
     }
-    return { group, newParts, newRows, newPartRows, newBom, newMaterials, decorations, nextBox, fileBounds, lineMat, skipped, lightweight, keepCamera, restoredView, up, startedAt }
+    return { group, newParts, newRows, newPartRows, newBom, newMaterials, decorations, nextBox, fileBounds, lineMat, skipped, lightweight, keepCamera, restoredView, up, release, buildMs: performance.now() - startedAt }
   } catch (e) {
-    for (const resource of owned) {
-      shading.flatSet.delete(resource)
-      resource.dispose()
-    }
+    release()
     throw e
   }
 }
 
-function commitModel(next, msg, unit, rec, quality, readStartedAt) {
+// Draw with the real renderer and camera, leaving the published model and its UI intact.
+// The temporary scene changes are unwound even when WebGL refuses the draw.
+function renderImport(next) {
+  const lossCount = contextLosses
+  if (contextUnavailable()) return null
+  const oldCamera = { pos: camera.position.clone(), rotation: camera.quaternion.clone(), near: camera.near, far: camera.far }
+  const oldObjects = [modelRoot, gridObj, axesObj, boxObj, selFrame.object].filter(Boolean).map((obj) => [obj, obj.visible])
+  const { grid, axes, box } = next.decorations
+  const options = { ...state, ...viewOptions(next.restoredView), up: next.up }
+  const showEdges = options.edges && !next.lightweight
+  const plane = new THREE.Plane()
+  setClipPlane(plane, options, next.nextBox)
+  const boundsSize = next.nextBox.getSize(new THREE.Vector3())
+  const diagonal = Math.max(boundsSize.length(), 1e-6)
+  const restored = cameraPose(next.restoredView)
+  const target = restored ? new THREE.Vector3().fromArray(restored.target) : next.nextBox.getCenter(new THREE.Vector3())
+
+  renderCandidate = next
+  try {
+    for (const [obj] of oldObjects) obj.visible = false
+    next.group.rotation.x = next.up === 'z' ? -Math.PI / 2 : 0
+    grid.visible = options.grid
+    axes.visible = options.axes
+    box.visible = options.box
+    grid.material.color.set(effectiveDark() ? 0x6b7078 : 0x8b9098)
+    scene.add(next.group, grid, axes, box)
+    setCameraRange(diagonal)
+    if (restored) camera.position.fromArray(restored.pos)
+    else if (!next.keepCamera) camera.position.copy(target).addScaledVector(new THREE.Vector3(...presetDirection('iso')), fitDistance(diagonal / 2, camera.fov, camera.aspect) * presetScale('iso'))
+    if (restored || !next.keepCamera) camera.lookAt(target)
+    setSceneMaterialFlags(next.newMaterials, next.lineMat, options, plane, showEdges)
+    setMeshOverlay(options, plane)
+    if (studioUi) studioUi.refresh()
+    if (contextUnavailable() || contextLosses !== lossCount) return null
+    renderer.render(scene, camera)
+    return contextUnavailable() || contextLosses !== lossCount ? null : performance.now()
+  } finally {
+    scene.remove(next.group, grid, axes, box)
+    next.group.rotation.x = 0
+    for (const [obj, visible] of oldObjects) obj.visible = visible
+    camera.position.copy(oldCamera.pos)
+    camera.quaternion.copy(oldCamera.rotation)
+    camera.near = oldCamera.near
+    camera.far = oldCamera.far
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+    renderCandidate = null
+    setSceneMaterialFlags(allMaterials, edgeMat, state, clipPlane3, edgesEnabled())
+    setMeshOverlay(state, clipPlane3)
+    if (studioUi && !contextUnavailable()) studioUi.refresh()
+  }
+}
+
+function finishImport(frame) {
+  const { prepared } = frame
+  const lossCount = contextLosses
+  let completedAt
+  try {
+    completedAt = renderImport(prepared)
+  } catch (e) {
+    return rejectFrame(prepared, t(contextUnavailable() || contextLosses !== lossCount ? 'gl_lost' : 'unexpected_error', { why: String(e?.message || e).slice(0, 300) }))
+  }
+  if (completedAt === null || contextUnavailable() || contextLosses !== lossCount) return rejectFrame(prepared, t('gl_lost'))
+  commitModel(frame, completedAt)
+}
+
+function rejectFrame(prepared, message) {
+  prepared.release()
+  reject(message)
+  if (!contextUnavailable()) {
+    // A render can fail after modifying the drawing buffer. Redraw the retained scene before returning to the browser.
+    try {
+      renderer.resetState()
+      renderer.setRenderTarget(null)
+      renderer.shadowMap.needsUpdate = true
+      renderer.render(scene, camera)
+    } catch { /* the retained model can be drawn on the next interaction */ }
+  }
+  if (contextUnavailable()) setStateAttr('context-lost')
+}
+
+function commitModel({ prepared: next, msg, unit, rec, quality, readStartedAt, restoreFocus }, completedAt) {
   const fileReadMs = rec === displayed ? 0 : rec.fileReadMs
   if (studioUi) studioUi.studio.spin.stop()
   disposeModel()
   model = next.group
   modelRoot.add(model)
   displayed = rec
-  lastStats = { quality, readMs: msg.ms, buildMs: 0, firstViewMs: null, fileReadMs, readStartedAt, wasmMB: msg.wasmMB, fileBytes: rec.bytes.byteLength, name: rec.name, source: rec.source, incomplete: rec.incomplete }
+  lastStats = { quality, readMs: msg.ms, buildMs: next.buildMs, firstViewMs: fileReadMs + completedAt - readStartedAt, wasmMB: msg.wasmMB, fileBytes: rec.bytes.byteLength, name: rec.name, source: rec.source, incomplete: rec.incomplete }
   parts = next.newParts
   rows = next.newRows
   partRows = next.newPartRows
@@ -595,8 +699,10 @@ function commitModel(next, msg, unit, rec, quality, readStartedAt) {
   bomModelChanged()
   $('stats-sec').hidden = false
   $('sec-sec').hidden = false
+  showBusy(false)
   hideStart()
   hideMsg()
+  if (restoreFocus) canvas.focus({ preventScroll: true })
   if (toolsUi) toolsUi.modelChanged()
   if (partCard) partCard.invalidate()
   invalidateExport()
@@ -611,8 +717,7 @@ function commitModel(next, msg, unit, rec, quality, readStartedAt) {
     pendingIgnored = 0
   } else if (next.lightweight && state.edges) flash(t('lightweight_edges'))
   else if (next.skipped) flash(t('edges_skipped', { n: next.skipped }))
-  lastStats.buildMs = performance.now() - next.startedAt
-  setStateAttr('rendering')
+  logState()
   requestRender()
 }
 
@@ -694,13 +799,15 @@ function installHelpers(next) {
   gridStep = next.step
   helpers.add(gridObj, axesObj, boxObj)
   applyHelperFlags()
-  const far = diag * 40
-  camera.near = Math.max(diag / 4000, 1e-6)
-  camera.far = far
-  camera.updateProjectionMatrix()
-  controls.maxDistance = far * 0.8
+  setCameraRange(diag)
+  controls.maxDistance = camera.far * 0.8
   controls.minDistance = diag / 2000
   if (studioUi) studioUi.refresh() // floor level, lights and shadows follow the model
+}
+function setCameraRange(diagonal) {
+  camera.near = Math.max(diagonal / 4000, 1e-6)
+  camera.far = diagonal * 40
+  camera.updateProjectionMatrix()
 }
 
 // ---------- edges ----------
@@ -717,37 +824,35 @@ function rangesOf(p) {
   // good while the triangles are the ones they were made for (also again after "Back to the file")
   return p.rangesOrig && p.rangesSig === geoSig(p.obj.geometry) ? p.rangesOrig : null
 }
-function buildEdges(targetParts, material, own = () => {}) {
+function prepareEdges(targetParts, material, own) {
+  const entries = []
   let skipped = 0
-  for (const p of targetParts) {
-    if (p.edgeObj !== undefined) continue
-    const geo = p.obj.geometry
-    p.edgeSig = geoSig(geo)
+  for (const part of targetParts) {
+    if (part.edgeObj !== undefined) continue
+    const geo = part.obj.geometry
+    const entry = { part, sig: geoSig(geo), previousSig: part.edgeSig, lines: null }
+    entries.push(entry)
     if (!geo.index || geo.index.count / 3 > EDGES_MAX_TRIANGLES) {
       skipped++
-      p.edgeObj = null
       continue
     }
-    const ranges = rangesOf(p)
+    const ranges = rangesOf(part)
     const seg = ranges?.length ? brepEdges(geo.getAttribute('position').array, geo.index.array, ranges) : angleEdges(geo)
-    if (!seg.length) {
-      p.edgeObj = null
-      continue
-    }
+    if (!seg.length) continue
     const g = new THREE.BufferGeometry()
-    try {
-      g.setAttribute('position', new THREE.BufferAttribute(seg, 3))
-      const lines = new THREE.LineSegments(g, material)
-      lines.renderOrder = 1
-      p.obj.add(lines) // a child of the part: hidden with it, moved with it
-      p.edgeObj = lines
-    } catch (e) {
-      g.dispose()
-      throw e
-    }
     own(g)
+    g.setAttribute('position', new THREE.BufferAttribute(seg, 3))
+    entry.lines = new THREE.LineSegments(g, material)
+    entry.lines.renderOrder = 1
   }
-  return skipped
+  return { entries, skipped }
+}
+function attachEdges(entries) {
+  for (const { part, sig, lines } of entries) {
+    if (lines) part.obj.add(lines)
+    part.edgeObj = lines
+    part.edgeSig = sig
+  }
 }
 // Edges from the angle between triangles (30 degrees), for a part whose B-rep faces are no longer known.
 function angleEdges(geo) {
@@ -758,16 +863,49 @@ function angleEdges(geo) {
     e.dispose()
   }
 }
-function applyEdges() {
-  if (edgesEnabled() && model) {
-    edgeMat ??= new THREE.LineBasicMaterial({ color: edgeColor() })
-    const skipped = buildEdges(parts, edgeMat)
-    if (skipped) flash(t('edges_skipped', { n: skipped }))
-  }
+function syncEdges() {
   for (const p of parts) if (p.edgeObj) p.edgeObj.visible = edgesEnabled()
   if (edgeMat) edgeMat.color.set(edgeColor())
   $('b-edges').setAttribute('aria-pressed', String(edgesEnabled()))
   applyMaterialFlags()
+}
+function applyEdges(preference = state.edges, suppressed = previewWithoutEdges) {
+  const previous = { material: edgeMat, preference: state.edges, suppressed: previewWithoutEdges }
+  const resources = []
+  let entries = []
+  let skipped = 0
+  try {
+    let material = edgeMat
+    if (model && preference && !suppressed) {
+      if (!material) {
+        material = new THREE.LineBasicMaterial({ color: edgeColor() })
+        resources.push(material)
+      }
+      const prepared = prepareEdges(parts, material, (g) => resources.push(g))
+      entries = prepared.entries
+      skipped = prepared.skipped
+      attachEdges(entries)
+    }
+    edgeMat = material
+    state.edges = preference
+    previewWithoutEdges = suppressed
+    syncEdges()
+  } catch (e) {
+    for (const { part, previousSig, lines } of entries) {
+      if (lines) part.obj.remove(lines)
+      part.edgeObj = undefined
+      part.edgeSig = previousSig
+    }
+    for (const resource of resources) resource.dispose()
+    edgeMat = previous.material
+    state.edges = previous.preference
+    previewWithoutEdges = previous.suppressed
+    syncEdges()
+    flash(t('edges_failed', { why: String(e?.message || e).slice(0, 300) }))
+    return false
+  }
+  if (skipped) flash(t('edges_skipped', { n: skipped }))
+  return true
 }
 // After a tool: edges of a part whose shape was not touched (a move, a scale, a unit: the lines are children of the part and follow) stay;
 // edges of a part whose triangles were replaced are made again, from the angle between triangles because its faces are not known any more.
@@ -784,8 +922,7 @@ function refreshEdges() {
     changed++
   }
   if (changed && edgesEnabled()) {
-    applyEdges()
-    flash(t('edges_changed'))
+    if (applyEdges()) flash(t('edges_changed'))
   } else if (changed) applyEdges()
 }
 
@@ -812,7 +949,6 @@ function resetAppearance() {
   applyView({ grid: d.grid, axes: d.axes, box: d.box, over: d.over, back: d.back, shading: d.shading, opacity: d.opacity, edges: d.edges })
   applyTint()
   applyMaterialFlags()
-  applyEdges()
   if (chrome) chrome.syncLook()
 }
 
@@ -915,15 +1051,19 @@ function buildStats() {
 
 // ---------- material flags ----------
 function syncMeshOver() {
-  meshOver.setClip(state.clip.axis ? [clipPlane3] : null)
-  meshOver.setSuppressed(state.wire) // the mesh view already shows the lines
-  meshOver.setOpacity(state.opacity)
-  meshOver.set(state.over)
+  setMeshOverlay(state, clipPlane3)
   $('b-over').setAttribute('aria-pressed', String(state.over))
   requestRender()
 }
-function applyMaterialFlags() {
-  for (const m of allMaterials) {
+function setMeshOverlay(options, plane) {
+  meshOver.setClip(options.clip.axis ? [plane] : null)
+  meshOver.setSuppressed(options.wire)
+  meshOver.setOpacity(options.opacity)
+  meshOver.set(options.over)
+}
+function setSceneMaterialFlags(materials, lineMaterial, state, plane, cadEdges) {
+  const clipping = state.clip.axis ? [plane] : null
+  for (const m of materials) {
     m.wireframe = state.wire
     const side = m.userData.keepSide ? m.side : state.back ? THREE.DoubleSide : THREE.FrontSide
     if (m.side !== side) {
@@ -934,13 +1074,16 @@ function applyMaterialFlags() {
     m.transparent = x || state.opacity < 1
     m.opacity = x ? 0.28 * state.opacity : state.opacity
     m.depthWrite = x ? false : state.opacity >= 1
-    m.clippingPlanes = state.clip.axis ? [clipPlane3] : null
+    m.clippingPlanes = clipping
     // with the edges on, the surfaces sit a little behind them, so the lines are not eaten by the faces they lie on
-    m.polygonOffset = edgesEnabled() || state.over
+    m.polygonOffset = cadEdges || state.over
     m.polygonOffsetFactor = 1
     m.polygonOffsetUnits = 1
   }
-  if (edgeMat) edgeMat.clippingPlanes = state.clip.axis ? [clipPlane3] : null
+  if (lineMaterial) lineMaterial.clippingPlanes = clipping
+}
+function applyMaterialFlags() {
+  setSceneMaterialFlags(allMaterials, edgeMat, state, clipPlane3, edgesEnabled())
   syncMeshOver()
   $('b-wire').setAttribute('aria-pressed', String(state.wire))
   const wireLabel = t(state.wire ? 'mesh' : 'surface') // one button: its label is the state, its tooltip names what a click does
@@ -1298,14 +1441,16 @@ function updateClip() {
   const c = state.clip
   $('sec-pos').disabled = !c.axis
   $('sec-flip').disabled = !c.axis
-  if (c.axis && model) {
-    // the axes are the file's own: map them through the "up is" rotation
-    const m = fileAxisToView(c.axis, state.up)
-    const tt = m.sign < 0 ? 1 - c.t : c.t
-    const pl = clipPlane(m.axis, tt, [boundsBox.min.x, boundsBox.min.y, boundsBox.min.z], [boundsBox.max.x, boundsBox.max.y, boundsBox.max.z], m.sign < 0 ? !c.flip : c.flip)
-    clipPlane3.set(new THREE.Vector3(...pl.normal), pl.constant)
-  }
+  if (model) setClipPlane(clipPlane3, state, boundsBox)
   applyMaterialFlags()
+}
+function setClipPlane(plane, { clip, up }, bounds) {
+  if (!clip.axis) return
+  const m = fileAxisToView(clip.axis, up)
+  const tt = m.sign < 0 ? 1 - clip.t : clip.t
+  const pl = clipPlane(m.axis, tt, bounds.min.toArray(), bounds.max.toArray(), m.sign < 0 ? !clip.flip : clip.flip)
+  plane.normal.fromArray(pl.normal)
+  plane.constant = pl.constant
 }
 $('sec-axis').onchange = (e) => {
   state.clip.axis = e.target.value
@@ -1428,7 +1573,7 @@ $('measure-mode').onchange = (e) => {
 function flash(text) {
   setMsg(text)
   setTimeout(() => {
-    if (model && $('msg-text').textContent === text) hideMsg() // not when something newer is showing
+    if (model && document.documentElement.dataset.state === 'ok' && $('msg-text').textContent === text) hideMsg()
   }, 3500)
 }
 async function saveBytes(name, mime, bytes) {
@@ -1610,10 +1755,7 @@ $('b-resetprefs').onclick = () => {
 }
 $('b-wire').onclick = () => toggle('wire', applyMaterialFlags)
 $('b-edges').onclick = () => {
-  state.edges = !edgesEnabled()
-  previewWithoutEdges = false
-  applyEdges()
-  scheduleViewSave()
+  if (applyEdges(!edgesEnabled(), false)) scheduleViewSave()
 }
 $('b-back').onclick = () => toggle('back', applyMaterialFlags)
 $('b-grid').onclick = () => toggle('grid', redrawHelpers)
@@ -1855,21 +1997,31 @@ function scheduleViewSave() {
   viewTimer = setTimeout(() => keptMeta && model && sessionStore.keepView(viewState()), 600)
 }
 const viewShading = (v) => ['original', 'solid', 'normals', 'xray', 'matcap', 'flat', 'vertex'].includes(v?.shading) ? v.shading : null
-function applyViewOptions(v) {
-  for (const k of ['wire', 'edges', 'grid', 'axes', 'box', 'over', 'back']) if (typeof v[k] === 'boolean') state[k] = v[k]
-  if (viewShading(v)) {
-    state.shading = v.shading
-    $('shading').value = v.shading
+function viewOptions(v) {
+  const options = {}
+  if (!v) return options
+  for (const k of ['wire', 'edges', 'grid', 'axes', 'box', 'over', 'back']) {
+    if (typeof v[k] === 'boolean') options[k] = v[k]
   }
-  if (Number.isFinite(v.opacity)) {
-    state.opacity = Math.min(1, Math.max(0.1, v.opacity))
-    $('opacity').value = String(Math.round(state.opacity * 100))
-    $('opacity-out').textContent = $('opacity').value
-  }
+  const shade = viewShading(v)
+  if (shade) options.shading = shade
+  if (Number.isFinite(v.opacity)) options.opacity = Math.min(1, Math.max(0.1, v.opacity))
+  return options
+}
+function applyViewOptions(v, withEdges = true) {
+  const { edges, ...options } = viewOptions(v)
+  Object.assign(state, options)
+  if (withEdges && typeof edges === 'boolean') state.edges = edges
+  $('shading').value = state.shading
+  $('opacity').value = String(Math.round(state.opacity * 100))
+  $('opacity-out').textContent = $('opacity').value
+}
+function cameraPose(v) {
+  const coord = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
+  return coord(v?.pos) && coord(v?.target) ? v : null
 }
 function restoreViewCamera(v) {
-  const coord = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
-  if (!coord(v.pos) || !coord(v.target)) return false
+  if (!cameraPose(v)) return false
   camera.position.fromArray(v.pos)
   controls.target.fromArray(v.target)
   controls.update()
@@ -1885,10 +2037,10 @@ function applyView(v) {
     buildHelpers()
     updateClip()
   }
-  if (typeof v.edges === 'boolean') previewWithoutEdges = false
-  applyViewOptions(v)
+  applyViewOptions(v, false)
   applyMaterials()
-  applyEdges()
+  if (typeof v.edges === 'boolean') applyEdges(v.edges, false)
+  else applyEdges()
   applyHelperFlags()
   restoreViewCamera(v)
   requestRender()
@@ -2269,11 +2421,11 @@ studioUi = initStudioUi({
     controls,
     canvas,
     spinRoot,
-    modelRoot,
+    get modelRoot() { return renderCandidate?.group ?? modelRoot },
     baseLights: [hemisphere, headlight],
-    getBox: () => boundsBox,
+    getBox: () => renderCandidate?.nextBox ?? boundsBox,
     getStats: () => {
-      const sm = summarizeParts(parts)
+      const sm = summarizeParts(renderCandidate?.newParts ?? parts)
       return { tris: sm.tris, points: 0, splat: false }
     },
     requestRender
