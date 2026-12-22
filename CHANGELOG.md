@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.38.0
+
+[Release notes](docs/releases/0.38.0.md)
+
+- **Find parts that overlap.** *Fit* in the *Parts* tab checks every pair of visible parts and lists the pairs that are inside each other, the largest first, with the shared volume and about how deep it is. A click on a pair selects both parts and shows the shared body in red. The check runs in the background only when you start it, and can be cancelled.
+- **What the check cannot tell.** It does not know what is meant: a screw in its thread is listed too. Parts whose mesh is not closed are named as not checked. Overlaps no deeper than the accuracy of a round face's mesh are listed apart as too small to tell. The mesh is measured, not the exact surface.
+- **Explode an assembly.** A slider in the *Parts* tab pulls the parts apart in the view only. Exported models, distances and the parts list keep the parts in place (a picture or a video shows them as the view does), and measurements are hidden until the slider is back at 0.
+- **Numbers of the assembly while parts are pulled apart.** The part card keeps the positions and distances of the assembled model.
+- **Layout.** The frame of the Parts card goes around everything that is folded out in it.
+- The overlap check uses the geometry kernel manifold-3d 3.5.5 (Apache-2.0), which is bundled and loaded only when the check is started. The plugin grows by about 0.7 MB.
+- Same permissions: `sandboxed-ui`, no capabilities, no network, no `eval`.
+
 ## 0.37.1
 
 - Update the cover to show a milled enclosure with its lid selected.

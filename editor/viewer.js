@@ -15,6 +15,8 @@ import { migratePrefs, isNewerPrefs, bgModeOf, bgColorOf, nextBgMode, withBg, de
 import { createSelectionBox } from './shared/selection-three.js'
 import { initPartCard } from './shared/part-card.js'
 import { unitFromFile, DENSITIES, densityOf } from './shared/weight-core.js'
+import { createOverlapCard } from './shared/overlap-ui.js'
+import { createExplode } from './shared/explode-three.js'
 import { createPartTree } from './shared/part-tree-ui.js'
 import { ancestors } from './shared/part-tree-core.js'
 import { createBomTable, createSmallFilter } from './shared/part-bom-ui.js'
@@ -328,6 +330,7 @@ let multiSelect = false // "Select several": every click adds a part (no key nee
 let selectedRow = -1 // the list row chosen last (the main one), -1: none
 const selRows = new Set() // every selected row (a node of the tree stands for all the meshes below it)
 let partCard = null
+let overlapCard = null
 const selFrame = createSelectionBox(helpers, getComputedStyle(document.documentElement).getPropertyValue('--plugin').trim())
 let firstFrame = true
 let lastStats = null
@@ -347,6 +350,8 @@ const hideMsg = () => {
 }
 
 function disposeModel() {
+  overlapCard?.invalidate() // the overlaps were of the parts that go away
+  explode.forget() // the parts of the next file are in place
   if (chrome) chrome.resetMulti() // "Select several" is off again for the next file
   measure.clearAll() // the measurements belong to the file
   if (!model) return
@@ -1682,6 +1687,23 @@ const measure = createMeasure({
   getMode: () => state.measureMode,
   isOn: () => state.measure
 })
+// Explode (Parts tab): the parts are pulled apart in the view only
+const explode = createExplode({
+  slider: $('explode'),
+  modelRoot,
+  getModel: () => model,
+  getParts: () => parts,
+  onMoved: (f) => {
+    // the measurements were taken on the parts where they were: while the parts are pulled apart they are hidden, not wrong
+    if (f > 0) measure.cancelDraft()
+    measure.setSuspended(f > 0)
+    if (f > 0) overlapCard?.clearMark()
+    if (selRows.size) selFrame.set(selectionBox3()) // the frame follows the moved parts
+    refreshPartCard(true) // the card is drawn again; its numbers stay those of the assembly
+    if (studioUi) studioUi.studio.dirty() // the shadow is drawn again
+    requestRender()
+  }
+})
 /** The unfinished measurement is dropped; the finished ones stay (they are in the Measure tab). */
 function clearMeasure() {
   measure.cancelDraft()
@@ -1887,6 +1909,7 @@ $('b-resetprefs').onclick = () => {
   state.quality = 'normal'
   $('quality').value = 'normal'
   if (model) {
+    explode.collapse()
     state.clip.axis = ''
     $('sec-axis').value = ''
     updateClip()
@@ -1909,6 +1932,7 @@ $('b-axes').onclick = () => toggle('axes', redrawHelpers)
 $('b-box').onclick = () => toggle('box', redrawHelpers)
 $('b-over').onclick = () => toggle('over', applyMaterialFlags)
 $('up').onchange = (e) => {
+  explode.collapse() // its base positions are in the old orientation
   state.up = e.target.value
   prefs.up = state.up
   savePrefs()
@@ -2027,7 +2051,7 @@ orca.on('theme', () => {
 // (window.confirm may be blocked in a sandboxed frame); the text says more when something would be lost. Escape cancels, the focus starts on
 // "Cancel". In an editor tab the file of the tab is not touched: the start page then takes another file.
 function hasUnexportedChanges() {
-  return !!((toolsUi && toolsUi.hasChanges()) || state.clip.axis || measure.count() > 0)
+  return !!((toolsUi && toolsUi.hasChanges()) || state.clip.axis || measure.count() > 0 || explode.factor() > 0)
 }
 async function closeModel() {
   loadSeq++ // a file that is still being read is dropped
@@ -2526,8 +2550,8 @@ const exportCtx = {
   nextFrame: () => new Promise((r) => requestAnimationFrame(() => r())),
   counts: exportCounts,
   exportable: (only) => parts.some((p) => !only || p.visible),
-  buildMesh: buildMeshCopy,
-  buildCompressed: buildCompressedCopy,
+  buildMesh: (fmt, o) => explode.assembled(() => buildMeshCopy(fmt, o)),
+  buildCompressed: (o) => explode.assembled(() => buildCompressedCopy(o)),
   originalBytes: () => (lastStats && lastStats.fileBytes) || 0,
   gltfScale: () => ({ k: unitInfo.short !== 'm' && UNIT_METERS[unitInfo.short] ? UNIT_METERS[unitInfo.short] : 1, unit: unitInfo.short }),
   view: () => ({ renderer, scene, camera, controls, canvas: renderer?.domElement, helpers, overlay: measure, spinner: studioUi && studioUi.isActive() ? studioUi.studio.spin : null }),
@@ -2542,6 +2566,8 @@ exportUi = initExportUi(exportCtx)
 // The parts here are the leaves of the assembly tree, so removing or merging them is left to "hide" and "export only the visible".
 const toolsAdapter = {
   modelRoot,
+  homeOf: (obj) => explode.home(obj),
+  assemble: () => explode.collapse(),
   structure: false,
   getModel: () => model,
   getParts: () => parts,
@@ -2569,6 +2595,7 @@ const toolsAdapter = {
     buildStats()
     syncSelection(false)
     refreshPartCard(true) // the numbers were of the working copy before
+    overlapCard?.invalidate()
     invalidateExport()
     requestRender()
   }
@@ -2578,6 +2605,7 @@ toolsUi = initToolsUi({
   locale,
   A: toolsAdapter,
   hasModel: () => !!model,
+  beforeChange: () => explode.collapse(),
   selectedPart: () => -1,
   measure: () => ({ size: [fileSize.x, fileSize.y, fileSize.z], tris: parts.reduce((a, p) => a + p.tris, 0) }),
   onCheck: (r) => {
@@ -2627,7 +2655,10 @@ function initializeStudio() {
       refreshBg() // the background and the Studio button follow the look
       if (syncLooks) syncLooks()
     },
-    beforeSpin: clearMeasure,
+    beforeSpin: () => {
+      clearMeasure()
+      explode.collapse()
+    },
     studioCtx: {
       scene,
       camera,
@@ -2653,6 +2684,19 @@ function initializeStudio() {
   refreshBg()
 }
 initializeStudio()
+overlapCard = createOverlapCard({
+  t,
+  fmt: F.int,
+  host: $('ov-host'),
+  A: toolsAdapter,
+  hasModel: () => !!model,
+  nameOf: (i) => labeledRows[partRows[i]]?.name || parts[i]?.name || '',
+  select: (list) => selectFromTable(list, 'replace'),
+  fmtVol: (v, u) => F.vol(v, u),
+  fmtLen: F.len,
+  view: () => ({ camera, controls, diag }),
+  requestRender
+})
 $('parts').title = t('tip_selection')
 partCard = initPartCard({
   t,

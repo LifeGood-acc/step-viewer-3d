@@ -39,6 +39,11 @@ Use [3D Modeler Precise](https://github.com/LifeGood-acc/3d-modeler-precise) whe
   gives each part its own color. Colors stored in the STEP file (per part and per face) are shown.
 - **Parts list**: *Save parts list (CSV)* in the *Model* card saves assembly path, part name and quantity of the parts as a CSV file for a spreadsheet (see *Parts list (CSV)* below).
 - **Parts table and small parts**: in the *Parts* tab, *Parts table* folds out the same list as a table (assembly, part, quantity, size: the longest edge of the part) with a search, sorting and *Select matches*; a click on a line selects all its parts. *Hide small parts* hides parts smaller than a share of the model's diagonal in the view only: the parts list, the CSV and every export keep all parts. Equal parts are grouped by a guess (name, faces, triangles and size), because the converter gives no part id.
+- **Explode** (in the *Parts* tab) pulls the parts of an assembly apart in the view only: exported models, distances, positions and the parts list keep the parts in place (a picture or a video shows them as the view does), and measurements are hidden until the slider is back at 0.
+- **Fit** (in the *Parts* tab): *Find overlaps* checks every pair of visible parts and lists the pairs that are inside each other, the largest first, with the shared volume and about how deep it is; a click on a pair selects both parts and shows the shared body in red. The check runs in the background only when you start it and can be cancelled. It does not know what is meant (a screw in its thread is listed too), it needs closed meshes (parts it cannot check are named), and overlaps no deeper than the accuracy of a round face's mesh are listed apart as too small to tell. It measures the mesh, not the exact surface.
+
+  ![The Fit card lists one pair, tub and lid, with 84.5 mm³ of shared volume; the rim of the lid that sticks into the tub is red in the view](docs/images/fit.png)
+
 - **Edges**: *Show edges* (Appearance menu, on by default) draws the CAD edges, the lines where two faces of a part meet (made from the converter's face ranges the first time you switch it on; a smooth fillet shows its seams, a flat face shows no triangulation lines). They follow the section plane. A tool that only moves, scales or converts the model keeps them (they are children of the parts); a tool that replaces the triangles (Decimate) makes the edges of those parts again as sharp edges (over 30 degrees), because their faces are not known any more, and says so. A part with more than 6 million triangles gets no edges.
 - **Assembly tree**: a group row has a fold button (▾ / ▸, reachable by keyboard) that hides its rows; a filter ignores the folds, and selecting a part in the view unfolds the groups above its row. The group's checkbox shows or hides the whole subtree.
 - **View menu** (select or keys `1` to `8`, every view fits the whole model), **section plane** along the file's X, Y or Z with a slider, **measuring** of the
@@ -234,9 +239,9 @@ the view toggle on the editor tab (**STEP Viewer** / **Source**) switches to the
 ## Privacy and safety
 
 - **One file is kept on this computer.** The last dropped file (up to 200 MiB) stays in the plugin's own IndexedDB so it can come back when the panel is shown again; nothing is sent anywhere. **Close file…** (it asks first) deletes it, and removing the plugin removes its storage.
-- **No network, no eval.** The code makes no network requests and evaluates no strings; the converter (a WebAssembly file) and three.js are bundled in the
+- **No network, no eval.** The code makes no network requests and evaluates no strings; the converter and the kernel of the overlap check (WebAssembly files) and three.js are bundled in the
   plugin and loaded from its own folder. Orca's frame policy only allows the plugin's own files as well. A test
-  (`orca plugin test`) fails if the plugin's code uses `fetch` (except for loading its own converter file), `XMLHttpRequest`, `WebSocket` or `eval`, or mentions an
+  (`orca plugin test`) fails if the plugin's code uses `fetch` (except for loading these two files of its own), `XMLHttpRequest`, `WebSocket` or `eval`, or mentions an
   external URL.
 - **No permissions.** The plugin asks for no capabilities. Orca gives an editor only the contents of the file it opens.
 - Files are untrusted input: empty, truncated, non-STEP and out-of-memory cases show a message instead of a blank or crashed view.
@@ -245,7 +250,7 @@ the view toggle on the editor tab (**STEP Viewer** / **Source**) switches to the
 ## Licenses
 
 The plugin's own code is MIT ([LICENSE](LICENSE)). It bundles **occt-import-js 0.0.23 (LGPL-2.1)**, which contains **Open
-CASCADE Technology 7.6.1 (LGPL-2.1 with the Open CASCADE exception 1.0)**, and three.js (MIT).
+CASCADE Technology 7.6.1 (LGPL-2.1 with the Open CASCADE exception 1.0)**, three.js and meshoptimizer (MIT), and **Manifold (Apache-2.0)** for the overlap check.
 This software makes use of or is based on facilities provided by the Open CASCADE Technology software.
 
 The converter is shipped as two **replaceable files** (`editor/vendor/occt/occt-import-js.js` and `occt-import-js.wasm`).

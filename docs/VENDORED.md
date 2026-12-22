@@ -44,6 +44,21 @@ Subtotal of this package: 2,175,698 B.
 
 Subtotal of this package: 7,798,846 B.
 
+## manifold-3d 3.5.5 (Apache-2.0)
+
+- npm: https://www.npmjs.com/package/manifold-3d/v/3.5.5
+- source: https://github.com/elalish/manifold
+- tarball integrity: `sha512-IinnMlac/DNvde+nJTqxmqeyAA9fmFVZ9Vupqgl5juXLbh0lw5KNaPIh8BEwWIORu240D5YvH0FGw9f10uW7Yg==` (equals the entry in `package-lock.json`)
+- note: The geometry kernel of the overlap check (*Parts* tab, *Fit*): Emscripten output as published, not minified or changed by this project; loaded only when the check is started.
+
+| File in this repository | Path in the package | Size | License | SHA-256 |
+| --- | --- | ---: | --- | --- |
+| `editor/vendor/manifold/manifold.js` | `manifold.js` | 82,371 B | Apache-2.0 (manifold-3d 3.5.5) | `ca3c8a88df63bb3083013d1eb7f700bf23216594f6e98a2566e34f55d7341ce8` |
+| `editor/vendor/manifold/manifold.wasm` | `manifold.wasm` | 542,744 B | Apache-2.0 (manifold-3d 3.5.5) | `b172438703ef72dea983481a9a0328d43a9f09e224f6ab093e7bbc99f4372314` |
+| `editor/vendor/manifold/LICENSE.manifold-apache-2.0.txt` | `LICENSE` | 11,357 B | license text | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+
+Subtotal of this package: 636,472 B.
+
 ## meshoptimizer 1.3.0 (MIT)
 
 - npm: https://www.npmjs.com/package/meshoptimizer/v/1.3.0
@@ -66,7 +81,7 @@ Subtotal of this package: 93,113 B.
 | `licenses/LICENSE-LGPL-2.1.txt` | 26,434 B | `e237fa56668030e928551ddd60f05df5fe957f75eab874bbd017e085ed722e7c` |
 | `licenses/OCCT-LGPL-EXCEPTION-1.0.txt` | 663 B | `04580a884ea6cea294402649ff7b5cbb167d47462d1340a4ed33e550db10a81b` |
 
-Total of all files listed in the package tables: 10,067,657 B.
+Total of all files listed in the package tables: 10,704,129 B.
 
 ## Corresponding source of the LGPL-2.1 converter
 

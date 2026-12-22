@@ -65,9 +65,10 @@ test('every editor/vendor path named in a text file exists; the STEP worker load
   assert.deepEqual(missing, [], 'text names a vendor file that does not exist: fix the name there (the file list is dev/vendor.json)')
   const filesInVendor = JSON.parse(read('dev/vendor.json')).packages.flatMap((p) => p.files).map((f) => f.to)
   const wasm = filesInVendor.filter((to) => to.endsWith('.wasm'))
-  assert.deepEqual(wasm, ['editor/vendor/occt/occt-import-js.wasm'], 'dev/vendor.json lists exactly the one converter WebAssembly file')
-  const url = './' + wasm[0].replace(/^editor\//, '')
-  const glue = wasm[0].replace(/\.wasm$/, '.js')
+  const converter = 'editor/vendor/occt/occt-import-js.wasm'
+  assert.deepEqual([...wasm].sort(), ['editor/vendor/manifold/manifold.wasm', converter], 'dev/vendor.json lists exactly the converter and the kernel of the overlap check')
+  const url = './' + converter.replace(/^editor\//, '')
+  const glue = converter.replace(/\.wasm$/, '.js')
   assert.ok(filesInVendor.includes(glue), `dev/vendor.json must record ${glue}`)
   const worker = read('editor/step-worker.js')
   assert.ok(worker.includes(`fetch('${url}')`), `editor/step-worker.js must fetch ${url}`)

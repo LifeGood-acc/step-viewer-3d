@@ -39,6 +39,11 @@ Verwende [3D Modeler Precise](https://github.com/LifeGood-acc/3d-modeler-precise
   In der STEP-Datei gespeicherte Farben (pro Teil und pro Fläche) werden angezeigt.
 - **Stückliste**: *Stückliste speichern (CSV)* in der Karte *Modell* speichert Baugruppenpfad, Teilname und Anzahl der Teile als CSV-Datei für eine Tabellenkalkulation (siehe *Stückliste (CSV)* weiter unten).
 - **Stückliste und kleine Teile**: Im Tab *Teile* klappt *Stückliste* dieselbe Liste als Tabelle auf (Baugruppe, Teil, Anzahl, Größe: längste Kante des Teils), mit Suche, Sortierung und *Treffer wählen*; ein Klick auf eine Zeile wählt alle zugehörigen Teile aus. *Kleine Teile ausblenden* blendet Teile, die kleiner als ein Anteil der Modelldiagonale sind, nur in der Ansicht aus: Die Teileliste, die CSV-Datei und jeder Export behalten alle Teile. Gleiche Teile werden näherungsweise zusammengefasst (Name, Flächen, Dreiecke und Größe), da der Konverter keine Teil-ID liefert.
+- **Auseinander** (im Tab *Teile*) zieht die Teile einer Baugruppe nur in der Ansicht auseinander: Exportierte Modelle, Abstände, Positionen und Stückliste behalten die Teile an ihrem Platz (ein Bild oder Video zeigt sie wie die Ansicht), Messungen sind ausgeblendet, bis der Regler wieder auf 0 steht.
+- **Passung** (im Tab *Teile*): *Überschneidungen suchen* prüft jedes Paar sichtbarer Teile und listet die Paare auf, die ineinanderstecken, die größten zuerst, mit gemeinsamem Volumen und ungefährer Tiefe; ein Klick auf ein Paar wählt beide Teile aus und zeigt den gemeinsamen Körper rot. Die Prüfung läuft nur auf Wunsch, im Hintergrund, und lässt sich abbrechen. Sie weiß nicht, was gewollt ist (eine Schraube im Gewinde steht auch in der Liste), sie braucht geschlossene Netze (nicht prüfbare Teile werden genannt), und Überschneidungen, die nicht tiefer sind als die Netzgenauigkeit einer runden Fläche, stehen getrennt als zu klein für eine Aussage. Gemessen wird das Netz, nicht die exakte Fläche.
+
+  ![Die Karte Passung nennt ein Paar, Wanne und Deckel, mit 84,5 mm³ gemeinsamem Volumen; der Rand des Deckels, der in der Wanne steckt, ist in der Ansicht rot](docs/images/fit.png)
+
 - **Kanten**: *Kanten zeigen* (Menü *Darstellung*, standardmäßig eingeschaltet) zeichnet die CAD-Kanten, also die Linien, an denen sich zwei Flächen eines Teils treffen (beim ersten Einschalten aus den Flächenbereichen des Konverters erzeugt; eine glatte Rundung zeigt ihre Nähte, eine ebene Fläche keine Triangulierungslinien). Die Kanten folgen der Schnittebene. Werkzeuge, die das Modell nur verschieben, skalieren oder umrechnen, behalten sie bei (sie sind den Teilen untergeordnet); ein Werkzeug, das Dreiecke ersetzt (*Vereinfachen*), erzeugt die Kanten der betreffenden Teile erneut als scharfe Kanten (über 30 Grad), weil ihre Flächen nicht mehr bekannt sind, und weist darauf hin. Ein Teil mit mehr als 6 Millionen Dreiecken erhält keine Kanten.
 - **Baugruppenbaum**: Eine Gruppenzeile hat eine Klappschaltfläche (▾ / ▸, per Tastatur erreichbar), die ihre Zeilen ausblendet; ein Filter ignoriert die eingeklappten Bereiche, und die Auswahl eines Teils in der Ansicht klappt die Gruppen oberhalb seiner Zeile auf. Das Kontrollkästchen der Gruppe blendet den ganzen Teilbaum ein oder aus.
 - **Blickmenü** (Auswahl oder Tasten `1` bis `8`, jede Ansicht zeigt das gesamte Modell), **Schnittebene** entlang X, Y oder Z der Datei mit Schieberegler, **Messen**
@@ -210,15 +215,15 @@ der Ansichtsumschalter im Editor-Tab (**STEP Viewer** / **Source**) wechselt zum
 ## Datenschutz und Sicherheit
 
 - **Eine Datei bleibt auf diesem Computer.** Die zuletzt abgelegte Datei (bis 200 MiB) bleibt in der plugin-eigenen IndexedDB, damit sie beim erneuten Anzeigen des Panels zurückkommen kann; nichts wird irgendwohin gesendet. *Datei schließen…* (fragt vorher) löscht sie, und Entfernen des Plugins entfernt seinen Speicher.
-- **Kein Netzwerk, kein eval.** Der Code stellt keine Netzwerkanfragen und wertet keine Zeichenketten aus; der Konverter (eine WebAssembly-Datei) und three.js sind im Plugin gebündelt und werden aus dessen eigenem Ordner geladen. Auch Orcas Frame-Richtlinie erlaubt nur eigene Dateien des Plugins. Ein Test
-  (`orca plugin test`) schlägt fehl, wenn der Plugin-Code `fetch` (außer zum Laden der eigenen Konverterdatei), `XMLHttpRequest`, `WebSocket` oder `eval` verwendet oder eine externe URL nennt.
+- **Kein Netzwerk, kein eval.** Der Code stellt keine Netzwerkanfragen und wertet keine Zeichenketten aus; der Konverter und der Rechenkern der Überschneidungsprüfung (WebAssembly-Dateien) sowie three.js sind im Plugin gebündelt und werden aus dessen eigenem Ordner geladen. Auch Orcas Frame-Richtlinie erlaubt nur eigene Dateien des Plugins. Ein Test
+  (`orca plugin test`) schlägt fehl, wenn der Plugin-Code `fetch` (außer zum Laden dieser zwei eigenen Dateien), `XMLHttpRequest`, `WebSocket` oder `eval` verwendet oder eine externe URL nennt.
 - **Keine Berechtigungen.** Das Plugin fordert keine Fähigkeiten an. Orca übergibt einem Editor nur die Inhalte der von ihm geöffneten Datei.
 - Dateien sind nicht vertrauenswürdige Eingaben: Leere, abgeschnittene, Nicht-STEP- und Speichermangelfälle zeigen eine Meldung statt einer leeren oder abgestürzten Ansicht.
   Der Konverter läuft in einem Worker; ein dortiger Fehler kann die Seite deshalb nicht einfrieren.
 
 ## Lizenzen
 
-Der eigene Code des Plugins steht unter MIT ([LICENSE](LICENSE)). Es bündelt **occt-import-js 0.0.23 (LGPL-2.1)**, das **Open CASCADE Technology 7.6.1 (LGPL-2.1 mit der Open CASCADE exception 1.0)** enthält, sowie three.js (MIT).
+Der eigene Code des Plugins steht unter MIT ([LICENSE](LICENSE)). Es bündelt **occt-import-js 0.0.23 (LGPL-2.1)**, das **Open CASCADE Technology 7.6.1 (LGPL-2.1 mit der Open CASCADE exception 1.0)** enthält, three.js und meshoptimizer (MIT) sowie **Manifold (Apache-2.0)** für die Überschneidungsprüfung.
 Diese Software nutzt oder basiert auf Funktionen der Software Open CASCADE Technology.
 
 Der Konverter wird als zwei **austauschbare Dateien** ausgeliefert (`editor/vendor/occt/occt-import-js.js` und `occt-import-js.wasm`).

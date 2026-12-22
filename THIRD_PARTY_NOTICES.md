@@ -10,6 +10,7 @@ in `editor/vendor/` (three.js and the WebAssembly file unmodified, one JavaScrip
 | three.js (core) | `three@0.187.0` (`build/three.module.js`, `build/three.core.js`) | MIT, Copyright © 2010-2026 three.js authors | `three.module.js`, `three.core.js` | https://github.com/mrdoob/three.js (tag r187) |
 | three.js controls | `three@0.187.0` (`examples/jsm/controls/OrbitControls.js`) | MIT, same as three.js | `addons/controls/OrbitControls.js` | same package |
 | meshoptimizer encoder and simplifier (tools, loaded only when used) | `meshoptimizer@1.3.0` (`meshopt_encoder.js`, `meshopt_simplifier.js`; WebAssembly embedded as text) | MIT, Copyright (C) 2016-2026 Arseny Kapoulkine | `meshopt/meshopt_encoder.js`, `meshopt/meshopt_simplifier.js`, `meshopt/LICENSE.meshoptimizer.txt` | https://github.com/zeux/meshoptimizer |
+| **manifold-3d** (geometry kernel of the overlap check; Emscripten build of the Manifold C++ library; loaded only when used) | `manifold-3d@3.5.5` (`manifold.js`, `manifold.wasm`) | **Apache-2.0**, Copyright The Manifold Authors | `editor/vendor/manifold/manifold.js`, `editor/vendor/manifold/manifold.wasm`, `editor/vendor/manifold/LICENSE.manifold-apache-2.0.txt` | https://github.com/elalish/manifold |
 
 ## Where each file comes from (npm)
 
@@ -27,7 +28,8 @@ A per-file table (source, version, license, size, SHA-256 of every bundled third
 
 Package integrity (from the npm registry): `three@0.187.0` `sha512-Qiu7R+Cmh8CstZsY1uJOSWnVlfo7ZtNLV7mF8Jltk3LB3AtDu9cRZlcnRKkAk8Y4z6KKw35z7Y7Urd7jWY8etA==`;
 `occt-import-js@0.0.23` `sha512-RFfYQXYFX5C1mB1Aywm0ShcUKzXOr/VzTnlzhBSDJOR6YCAPt1HYCzeXWg1vwwjn/cUxwqRNhhtf1dlewoZYCQ==`;
-`meshoptimizer@1.3.0` `sha512-2oZqMAcEEiCtXWUjIGtZ71oPx1B0ZxYGTqIKsXB1wzWFhleNsCFxQuUJzgCV706bRcwPWtMGf1odmQvAcqKkIw==`.
+`meshoptimizer@1.3.0` `sha512-2oZqMAcEEiCtXWUjIGtZ71oPx1B0ZxYGTqIKsXB1wzWFhleNsCFxQuUJzgCV706bRcwPWtMGf1odmQvAcqKkIw==`;
+`manifold-3d@3.5.5` `sha512-IinnMlac/DNvde+nJTqxmqeyAA9fmFVZ9Vupqgl5juXLbh0lw5KNaPIh8BEwWIORu240D5YvH0FGw9f10uW7Yg==`.
 
 Checksums (SHA-256) of the converter files as shipped, and of the original glue file they were made from:
 
@@ -139,3 +141,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## manifold-3d (Apache-2.0)
+
+The full license text is in `editor/vendor/manifold/LICENSE.manifold-apache-2.0.txt`. Manifold is Copyright The Manifold Authors; the project is
+https://github.com/elalish/manifold. No NOTICE file is distributed in the npm package.
+
+The WebAssembly module also contains **Clipper2** (polygon clipping; the C++ symbols `Clipper2Lib` are visible in the binary; upstream licenses it under
+the Boost Software License 1.0, which asks for no notice when the code is shipped only as machine-executable object code; its version is not recorded in the
+binary and was not determined), and the Emscripten runtime (MIT/NCSA, musl libc MIT, libc++ Apache-2.0 with LLVM exception); these parts are normally contained
+in such a build, they are not itemised in the binary and were not verified there.
